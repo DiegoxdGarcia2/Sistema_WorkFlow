@@ -1,8 +1,15 @@
 package com.bpm.inteligente.controller;
 
+import com.bpm.inteligente.domain.AuditLog;
 import com.bpm.inteligente.domain.DocumentoVersionado;
+import com.bpm.inteligente.domain.PermisoDocumento;
 import com.bpm.inteligente.domain.Usuario;
+import com.bpm.inteligente.service.DocumentoPermissionService;
 import com.bpm.inteligente.service.DocumentoService;
+import com.bpm.inteligente.service.S3KeyBuilderService;
+import com.bpm.inteligente.service.S3StorageService;
+import com.bpm.inteligente.repository.DocumentoVersionadoRepository;
+import com.bpm.inteligente.util.FileMediaUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -11,8 +18,11 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Slf4j
 @RestController
@@ -22,6 +32,10 @@ import java.util.Map;
 public class DocumentoController {
 
     private final DocumentoService documentoService;
+    private final DocumentoPermissionService permissionService;
+    private final S3StorageService s3StorageService;
+    private final S3KeyBuilderService s3KeyBuilder;
+    private final DocumentoVersionadoRepository documentoRepo;
 
     @PostMapping("/tramites/{tramiteId}/documentos")
     public ResponseEntity<DocumentoVersionado> subirDocumento(
@@ -108,4 +122,95 @@ public class DocumentoController {
         DocumentoVersionado doc = documentoService.compilarYArchivarDocumentoBorrador(tramiteId, usuario);
         return ResponseEntity.ok(doc);
     }
+
+    @PostMapping("/documentos/upload-general")
+    public ResponseEntity<DocumentoVersionado> subirDocumentoGeneral(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "tramiteId", required = false) String tramiteId,
+            @RequestParam(value = "clasificacion", defaultValue = "GENERAL") String clasificacion,
+            @AuthenticationPrincipal Usuario usuario) throws IOException {
+        if (tramiteId != null && !tramiteId.isBlank()) {
+            return ResponseEntity.ok(documentoService.subirDocumento(
+                    tramiteId, file.getOriginalFilename(), file.getBytes(), file.getContentType(), usuario));
+        }
+
+        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "archivo";
+        byte[] bytes = file.getBytes();
+        String mime = FileMediaUtils.resolveContentType(originalName, file.getContentType());
+        String s3Key = s3KeyBuilder.buildGeneralKey(usuario.getTenantId(), "general", "v1_" + UUID.randomUUID().toString().substring(0, 6) + "_" + originalName);
+        s3StorageService.uploadFile(s3Key, bytes, mime);
+
+        String creatorName = (usuario.getNombre() + " " + (usuario.getApellido() != null ? usuario.getApellido() : "")).trim();
+        DocumentoVersionado.Revision rev = DocumentoVersionado.Revision.builder()
+                .version(1)
+                .s3Key(s3Key)
+                .s3Url(s3StorageService.generatePresignedUrl(s3Key))
+                .accion(com.bpm.inteligente.domain.enums.AccionDocumento.CREACION)
+                .usuarioId(usuario.getId())
+                .usuarioNombre(creatorName)
+                .rolUsuario(usuario.getRol())
+                .timestamp(Instant.now())
+                .sha256Hash(FileMediaUtils.sha256Hex(bytes))
+                .build();
+
+        DocumentoVersionado doc = DocumentoVersionado.builder()
+                .id(UUID.randomUUID().toString())
+                .tramiteId(null)
+                .tenantId(usuario.getTenantId())
+                .nombreOriginal(originalName)
+                .tipoMime(mime)
+                .tamanoBytes((long) bytes.length)
+                .clasificacion(clasificacion.toUpperCase())
+                .origen("REPOSITORIO")
+                .creadoPorUsuarioId(usuario.getId())
+                .departamentoOrigenId(usuario.getDepartamentoId())
+                .permisos(permissionService.buildDefaultPermissions(usuario, clasificacion))
+                .versionActual(1)
+                .historial(new ArrayList<>(List.of(rev)))
+                .creadoEn(Instant.now())
+                .actualizadoEn(Instant.now())
+                .estado("ACTIVO")
+                .build();
+
+        return ResponseEntity.ok(documentoRepo.save(doc));
+    }
+
+    @GetMapping("/documentos/{documentoId}")
+    public ResponseEntity<DocumentoVersionado> obtenerDocumento(
+            @PathVariable String documentoId,
+            @AuthenticationPrincipal Usuario usuario) {
+        return ResponseEntity.ok(documentoService.obtenerDocumento(documentoId, usuario));
+    }
+
+    @GetMapping("/documentos/{documentoId}/permisos")
+    public ResponseEntity<Map<String, Object>> obtenerPermisos(
+            @PathVariable String documentoId,
+            @AuthenticationPrincipal Usuario usuario) {
+        DocumentoVersionado doc = documentoService.obtenerDocumento(documentoId, usuario);
+        return ResponseEntity.ok(Map.of(
+                "documentoId", doc.getId(),
+                "nombreOriginal", doc.getNombreOriginal(),
+                "clasificacion", doc.getClasificacion() != null ? doc.getClasificacion() : "GENERAL",
+                "permisos", doc.getPermisos() != null ? doc.getPermisos() : List.of(),
+                "effectiveLevel", permissionService.getEffectiveLevel(doc, usuario)
+        ));
+    }
+
+    @PatchMapping("/documentos/{documentoId}/permisos")
+    public ResponseEntity<DocumentoVersionado> actualizarPermisos(
+            @PathVariable String documentoId,
+            @RequestBody PermisosRequest body,
+            @AuthenticationPrincipal Usuario usuario) {
+        return ResponseEntity.ok(documentoService.actualizarPermisos(
+                documentoId, body.clasificacion(), body.permisos(), usuario));
+    }
+
+    @GetMapping("/documentos/{documentoId}/auditoria")
+    public ResponseEntity<List<AuditLog>> obtenerAuditoriaDocumento(
+            @PathVariable String documentoId,
+            @AuthenticationPrincipal Usuario usuario) {
+        return ResponseEntity.ok(documentoService.obtenerAuditoria(documentoId, usuario));
+    }
+
+    public record PermisosRequest(String clasificacion, List<PermisoDocumento> permisos) {}
 }

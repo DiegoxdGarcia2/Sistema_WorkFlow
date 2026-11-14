@@ -1,10 +1,15 @@
 import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { RepositorioService, RepositorioDTO } from '../../services/repositorio.service';
 import { ColaboracionService } from '../../services/colaboracion.service';
 import { AuthService } from '../../services/auth.service';
+import { ArchivoService } from '../../services/archivo.service';
+import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffice.service';
+import { DocumentoPreviewComponent } from '../../components/documento-preview/documento-preview.component';
+import { DocumentoPermisosDialogComponent } from '../../components/documento-permisos-dialog/documento-permisos-dialog.component';
 import { environment } from '../../../environments/environment';
 
 type NivelActual = 'ROOT' | 'POLITICA' | 'CLIENTE' | 'TRAMITE';
@@ -12,18 +17,41 @@ type NivelActual = 'ROOT' | 'POLITICA' | 'CLIENTE' | 'TRAMITE';
 @Component({
   selector: 'app-repositorio',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, DocumentoPreviewComponent, DocumentoPermisosDialogComponent],
   template: `
     <div class="h-full flex flex-col p-8 animate-in fade-in duration-500">
       
       <!-- HEADER & BREADCRUMBS -->
-      <div class="flex items-center justify-between mb-8">
+      <div class="flex flex-wrap items-center justify-between gap-4 mb-8">
         <div>
           <h1 class="text-3xl font-black text-slate-50 tracking-tight flex items-center gap-3">
             <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" class="text-indigo-400"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
             Repositorio Documental
           </h1>
-          <p class="text-sm text-slate-400 mt-2 font-medium">Archivos centralizados por políticas y clientes.</p>
+          <p class="text-sm text-slate-400 mt-2 font-medium">Archivos centralizados por políticas, clientes, ONLYOFFICE colaborativo y visor multiformato.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button (click)="abrirModalNuevoOffice('word')"
+                  class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 border border-sky-500/30 transition-all cursor-pointer">
+            <span class="material-symbols-outlined text-base">description</span>
+            + Word
+          </button>
+          <button (click)="abrirModalNuevoOffice('excel')"
+                  class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer">
+            <span class="material-symbols-outlined text-base">table_view</span>
+            + Excel
+          </button>
+          <button (click)="abrirModalNuevoOffice('powerpoint')"
+                  class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border border-amber-500/30 transition-all cursor-pointer">
+            <span class="material-symbols-outlined text-base">slideshow</span>
+            + PowerPoint
+          </button>
+          <label class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/20 transition-all cursor-pointer">
+            <span class="material-symbols-outlined text-base">upload_file</span>
+            {{ subiendoArchivo() ? 'Subiendo...' : 'Subir Archivo' }}
+            <input type="file" class="hidden" (change)="onUploadArchivo($event)" [disabled]="subiendoArchivo()"/>
+          </label>
         </div>
       </div>
 
@@ -166,28 +194,56 @@ type NivelActual = 'ROOT' | 'POLITICA' | 'CLIENTE' | 'TRAMITE';
 
             <div class="grid grid-cols-1 xl:grid-cols-2 gap-4 animate-in slide-in-from-bottom-4 duration-300">
               @for (file of archivosActuales(); track file.id) {
-                <div class="p-5 rounded-3xl bg-white/[0.02] border border-white/5 hover:bg-white/[0.04] transition-all flex items-center justify-between group">
-                  <div class="flex items-center gap-4">
-                    <div class="w-12 h-12 rounded-xl bg-sky-500/10 flex items-center justify-center text-sky-400 border border-sky-500/20 shadow-lg group-hover:bg-sky-500 group-hover:text-white transition-all">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/></svg>
+                <div class="p-5 rounded-3xl bg-white/[0.02] border border-white/5 hover:bg-white/[0.04] transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4 group">
+                  <div class="flex items-center gap-4 min-w-0">
+                    <div class="w-12 h-12 rounded-xl bg-sky-500/10 flex items-center justify-center text-sky-400 border border-sky-500/20 shadow-lg group-hover:bg-sky-500 group-hover:text-white transition-all shrink-0">
+                      <span class="material-symbols-outlined text-xl">
+                        @if (onlyOfficeSvc.getPreviewCategory(file.nombreOriginal) === 'PDF') { picture_as_pdf }
+                        @else if (onlyOfficeSvc.getPreviewCategory(file.nombreOriginal) === 'IMAGE') { image }
+                        @else if (onlyOfficeSvc.getPreviewCategory(file.nombreOriginal) === 'VIDEO') { movie }
+                        @else { description }
+                      </span>
                     </div>
-                    <div>
-                      <h4 class="text-sm font-bold text-slate-200 truncate max-w-[200px] sm:max-w-[300px]">{{ file.nombreOriginal }}</h4>
-                      <div class="flex items-center gap-2 mt-1">
-                        <span class="text-[9px] font-black text-slate-500 uppercase tracking-widest">v{{ file.versionActual }}</span>
+                    <div class="min-w-0">
+                      <h4 class="text-sm font-bold text-slate-200 truncate max-w-[220px] sm:max-w-[300px]" [title]="file.nombreOriginal">{{ file.nombreOriginal }}</h4>
+                      <div class="flex flex-wrap items-center gap-2 mt-1">
+                        <span class="text-[9px] font-black text-indigo-300 bg-indigo-500/15 px-1.5 py-0.5 rounded uppercase tracking-widest">v{{ file.versionActual }}</span>
+                        @if (file.clasificacion && file.clasificacion !== 'GENERAL') {
+                          <span class="text-[9px] font-black text-amber-300 bg-amber-500/15 px-1.5 py-0.5 rounded uppercase">{{ file.clasificacion }}</span>
+                        }
                         <span class="w-1 h-1 rounded-full bg-slate-700"></span>
                         <span class="text-[9px] text-slate-500 uppercase">{{ file.actualizadoEn | date:'mediumDate' }}</span>
                       </div>
                     </div>
                   </div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button (click)="abrirPreview(file)"
+                            title="Vista previa inline"
+                            class="px-3 py-2 rounded-xl text-xs font-bold text-slate-200 bg-slate-800 hover:bg-slate-700 transition-all cursor-pointer flex items-center gap-1">
+                      <span class="material-symbols-outlined text-sm">visibility</span>
+                      Ver
+                    </button>
+                    @if (onlyOfficeSvc.isOfficeEditable(file.nombreOriginal) || onlyOfficeSvc.getPreviewCategory(file.nombreOriginal) === 'PDF') {
+                      <button (click)="abrirEnOnlyOffice(file)"
+                              class="px-3 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-600/20 transition-all cursor-pointer flex items-center gap-1">
+                        <span class="material-symbols-outlined text-sm">edit_document</span>
+                        ONLYOFFICE
+                      </button>
+                    }
                     <button (click)="abrirEditorColaborativo(file)"
-                            class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 shadow-[0_0_15px_rgba(99,102,241,0.3)] transition-all cursor-pointer">
-                      Editar
+                            title="Notas del departamento"
+                            class="px-3 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 transition-all cursor-pointer">
+                      Notas
+                    </button>
+                    <button (click)="docPermisosId.set(file.id)"
+                            title="Gestionar permisos ACL"
+                            class="p-2 rounded-xl text-slate-300 bg-slate-800/80 hover:bg-slate-700 border border-slate-700/60 transition-all cursor-pointer">
+                      <span class="material-symbols-outlined text-sm">shield_person</span>
                     </button>
                     <a [href]="getFileUrl(file)" target="_blank"
-                       class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-slate-800 hover:bg-slate-700 transition-all">
-                      Ver Documento
+                       title="Descargar archivo"
+                       class="p-2 rounded-xl text-slate-300 bg-slate-800/80 hover:bg-slate-700 border border-slate-700/60 transition-all">
+                      <span class="material-symbols-outlined text-sm">download</span>
                     </a>
                   </div>
                 </div>
@@ -403,6 +459,82 @@ type NivelActual = 'ROOT' | 'POLITICA' | 'CLIENTE' | 'TRAMITE';
           </div>
         </div>
       }
+
+      <!-- MODAL CREAR NUEVO DOCUMENTO OFFICE -->
+      @if (mostrarModalNuevoOffice()) {
+        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md"
+             (click)="mostrarModalNuevoOffice.set(false)">
+          <div class="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-700/80 p-6 shadow-2xl space-y-5"
+               (click)="$event.stopPropagation()">
+            <div class="flex items-center justify-between">
+              <h3 class="text-base font-black text-white flex items-center gap-2">
+                <span class="material-symbols-outlined text-indigo-400">note_add</span>
+                Crear Documento Colaborativo ONLYOFFICE
+              </h3>
+              <button (click)="mostrarModalNuevoOffice.set(false)" class="text-slate-400 hover:text-white cursor-pointer">
+                <span class="material-symbols-outlined text-base">close</span>
+              </button>
+            </div>
+
+            <div class="space-y-4">
+              <div>
+                <label class="block text-xs font-bold text-slate-300 mb-1.5">Tipo de archivo</label>
+                <select [(ngModel)]="nuevoTipoOffice"
+                        class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white">
+                  <option value="word">Documento Word (.docx)</option>
+                  <option value="excel">Hoja de Cálculo Excel (.xlsx)</option>
+                  <option value="powerpoint">Presentación PowerPoint (.pptx)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-300 mb-1.5">Nombre del archivo</label>
+                <input type="text" [(ngModel)]="nuevoNombreOffice" placeholder="Ej: Informe_Tecnico"
+                       class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-indigo-500"/>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-300 mb-1.5">Clasificación de acceso</label>
+                <select [(ngModel)]="nuevaClasificacionOffice"
+                        class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white">
+                  <option value="GENERAL">GENERAL</option>
+                  <option value="CONFIDENCIAL">CONFIDENCIAL</option>
+                  <option value="CONTRATO">CONTRATO</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="flex justify-end gap-3 pt-2">
+              <button (click)="mostrarModalNuevoOffice.set(false)"
+                      class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 text-slate-300 cursor-pointer">
+                Cancelar
+              </button>
+              <button (click)="crearDocumentoOffice()" [disabled]="creandoOffice()"
+                      class="px-5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer">
+                {{ creandoOffice() ? 'Creando...' : 'Crear y Abrir en ONLYOFFICE' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- MODAL PREVIEW MULTIFORMATO -->
+      @if (docPreview()) {
+        <app-documento-preview
+          [fileKeyOrId]="docPreview()!.id"
+          [documentoId]="docPreview()!.id"
+          [nombreArchivo]="docPreview()!.nombreOriginal"
+          [version]="docPreview()!.versionActual"
+          (closed)="docPreview.set(null)">
+        </app-documento-preview>
+      }
+
+      <!-- MODAL PERMISOS ACL -->
+      @if (docPermisosId()) {
+        <app-documento-permisos-dialog
+          [documentoId]="docPermisosId()!"
+          (closed)="docPermisosId.set(null)"
+          (saved)="cargarDatos()">
+        </app-documento-permisos-dialog>
+      }
     </div>
   `
 })
@@ -410,6 +542,18 @@ export class RepositorioComponent implements OnInit, OnDestroy {
   private repoService = inject(RepositorioService);
   public colabSvc = inject(ColaboracionService);
   private authService = inject(AuthService);
+  private archivoService = inject(ArchivoService);
+  public onlyOfficeSvc = inject(OnlyOfficeService);
+  private router = inject(Router);
+
+  docPreview = signal<any | null>(null);
+  docPermisosId = signal<string | null>(null);
+  subiendoArchivo = signal(false);
+  mostrarModalNuevoOffice = signal(false);
+  creandoOffice = signal(false);
+  nuevoTipoOffice: TipoPlantillaOffice = 'word';
+  nuevoNombreOffice = '';
+  nuevaClasificacionOffice = 'GENERAL';
 
   private subs = new Subscription();
 
@@ -718,6 +862,69 @@ export class RepositorioComponent implements OnInit, OnDestroy {
                      file.historial?.[file.historial.length - 1];
     const s3Key = revision?.s3Key || file.id || file._id;
     return environment.apiUrl.replace('/api', '') + `/api/archivos/download/${s3Key}`;
+  }
+
+  abrirPreview(file: any) {
+    this.docPreview.set(file);
+  }
+
+  abrirEnOnlyOffice(file: any) {
+    if (!file?.id) return;
+    this.router.navigate(['/onlyoffice-editor', file.id]);
+  }
+
+  abrirModalNuevoOffice(tipo: TipoPlantillaOffice) {
+    this.nuevoTipoOffice = tipo;
+    this.nuevoNombreOffice = tipo === 'excel' ? 'Hoja_Calculo' : (tipo === 'powerpoint' ? 'Presentacion' : 'Documento_Trabajo');
+    this.nuevaClasificacionOffice = 'GENERAL';
+    this.mostrarModalNuevoOffice.set(true);
+  }
+
+  private getCurrentTramiteId(): string | undefined {
+    const files = this.archivosActuales();
+    if (files && files.length > 0 && files[0].tramiteId) {
+      return files[0].tramiteId;
+    }
+    return undefined;
+  }
+
+  crearDocumentoOffice() {
+    this.creandoOffice.set(true);
+    const tramiteId = this.nivel() === 'TRAMITE' ? this.getCurrentTramiteId() : undefined;
+    this.onlyOfficeSvc.createBlank(this.nuevoTipoOffice, this.nuevoNombreOffice, tramiteId, this.nuevaClasificacionOffice).subscribe({
+      next: (created) => {
+        this.creandoOffice.set(false);
+        this.mostrarModalNuevoOffice.set(false);
+        this.cargarDatos();
+        if (created?.id) {
+          this.router.navigate(['/onlyoffice-editor', created.id]);
+        }
+      },
+      error: (err) => {
+        this.creandoOffice.set(false);
+        console.error('Error creando documento Office:', err);
+      }
+    });
+  }
+
+  onUploadArchivo(event: Event) {
+    const input = event.target as HTMLInputElement;
+    if (!input.files || input.files.length === 0) return;
+    const file = input.files[0];
+    this.subiendoArchivo.set(true);
+    const tramiteId = this.nivel() === 'TRAMITE' ? this.getCurrentTramiteId() : undefined;
+    this.archivoService.subirDocumentoGeneral(file, tramiteId).subscribe({
+      next: () => {
+        this.subiendoArchivo.set(false);
+        input.value = '';
+        this.cargarDatos();
+      },
+      error: (err) => {
+        this.subiendoArchivo.set(false);
+        input.value = '';
+        console.error('Error subiendo archivo al repositorio:', err);
+      }
+    });
   }
 
   // Métodos Premium

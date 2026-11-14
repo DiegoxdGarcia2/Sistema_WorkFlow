@@ -28,7 +28,7 @@ public class RepositorioController {
     private final PoliticaNegocioRepository politicaRepository;
 
     @GetMapping("/agrupado")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO')")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
     public ResponseEntity<RepositorioDTO> getRepositorio(
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantIdHeader) {
         
@@ -62,24 +62,33 @@ public class RepositorioController {
         Map<String, Map<String, Map<String, List<DocumentoVersionado>>>> agrupacion = new HashMap<>();
 
         for (DocumentoVersionado doc : documentos) {
-            Tramite t = tramiteMap.get(doc.getTramiteId());
-            if (t == null) continue;
+            Tramite t = doc.getTramiteId() != null ? tramiteMap.get(doc.getTramiteId()) : null;
 
-            String politicaNombre = politicaNombreMap.getOrDefault(t.getPoliticaId(), "Sin Política");
-            String clienteNombre = t.getClienteNombre() != null && !t.getClienteNombre().trim().isEmpty() 
-                                   ? t.getClienteNombre() : "Cliente Desconocido";
+            String politicaNombre;
+            String clienteNombre;
+            String tramiteLabel;
 
-            String rawCodigo = t.getCodigoSeguimiento() != null ? t.getCodigoSeguimiento() : t.getId();
-            String shortCodigo = rawCodigo.length() > 8 ? rawCodigo.substring(0, 8) : rawCodigo;
-            
-            java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
-                    .withZone(java.time.ZoneId.systemDefault());
-            
-            String fechaInicioStr = t.getIniciadoEn() != null ? formatter.format(t.getIniciadoEn()) : "Fecha Desconocida";
-            String fechaFinStr = t.getFinalizadoEn() != null ? " al " + formatter.format(t.getFinalizadoEn()) : " (En Curso)";
-            
-            String tramiteLabel = String.format("Trámite de %s [#%s] (Desde %s%s)", 
-                    politicaNombre, shortCodigo, fechaInicioStr, fechaFinStr);
+            if (t == null) {
+                politicaNombre = "Documentos Generales";
+                clienteNombre = "Repositorio Corporativo";
+                tramiteLabel = "Trámite de Documentos Generales [#GENERAL] (Desde Repositorio)";
+            } else {
+                politicaNombre = politicaNombreMap.getOrDefault(t.getPoliticaId(), "Sin Política");
+                clienteNombre = t.getClienteNombre() != null && !t.getClienteNombre().trim().isEmpty()
+                        ? t.getClienteNombre() : "Cliente Desconocido";
+
+                String rawCodigo = t.getCodigoSeguimiento() != null ? t.getCodigoSeguimiento() : t.getId();
+                String shortCodigo = rawCodigo.length() > 8 ? rawCodigo.substring(0, 8) : rawCodigo;
+
+                java.time.format.DateTimeFormatter formatter = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+                        .withZone(java.time.ZoneId.systemDefault());
+
+                String fechaInicioStr = t.getIniciadoEn() != null ? formatter.format(t.getIniciadoEn()) : "Fecha Desconocida";
+                String fechaFinStr = t.getFinalizadoEn() != null ? " al " + formatter.format(t.getFinalizadoEn()) : " (En Curso)";
+
+                tramiteLabel = String.format("Trámite de %s [#%s] (Desde %s%s)",
+                        politicaNombre, shortCodigo, fechaInicioStr, fechaFinStr);
+            }
 
             agrupacion.putIfAbsent(politicaNombre, new HashMap<>());
             Map<String, Map<String, List<DocumentoVersionado>>> clientesMap = agrupacion.get(politicaNombre);

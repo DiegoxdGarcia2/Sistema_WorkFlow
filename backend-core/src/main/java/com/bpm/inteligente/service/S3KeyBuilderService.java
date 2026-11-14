@@ -1,6 +1,5 @@
 package com.bpm.inteligente.service;
 
-import com.bpm.inteligente.domain.Cliente;
 import com.bpm.inteligente.domain.PoliticaNegocio;
 import com.bpm.inteligente.domain.Tenant;
 import com.bpm.inteligente.domain.Tramite;
@@ -13,7 +12,8 @@ import org.springframework.stereotype.Service;
 
 /**
  * Genera rutas S3 legibles con nombres reales en lugar de UUIDs.
- * Estructura: tenants/{NombreTenant}/clientes/{NombreCliente}/politicas/{NombrePolitica}/tramites/{CodigoTramite}/archivo.pdf
+ * Estructura:
+ * tenants/{NombreTenant}/clientes/{NombreCliente}/politicas/{NombrePolitica}/tramites/{CodigoTramite}/archivo.pdf
  */
 @Slf4j
 @Service
@@ -26,7 +26,8 @@ public class S3KeyBuilderService {
 
     /**
      * Construye una key S3 legible para un trámite dado.
-     * Ejemplo: tenants/CRE/clientes/Diego_Garcia/politicas/Instalacion_Medidor/tramites/CRE-MED-001/v1_archivo.pdf
+     * Ejemplo:
+     * tenants/CRE/clientes/Diego_Garcia/politicas/Instalacion_Medidor/tramites/CRE-MED-001/v1_archivo.pdf
      */
     public String buildKey(Tramite tramite, String filename) {
         String tenantName = resolvetenantName(tramite.getTenantId());
@@ -38,8 +39,20 @@ public class S3KeyBuilderService {
                 sanitize(tenantName), sanitize(clienteName), sanitize(politicaName), sanitize(tramiteLabel), filename);
     }
 
+    /**
+     * Construye una key S3 legible para documentos generales del repositorio (sin
+     * trámite asociado).
+     */
+    public String buildGeneralKey(String tenantId, String folder, String filename) {
+        String tenantName = resolvetenantName(tenantId);
+        String safeFolder = (folder != null && !folder.isBlank()) ? sanitize(folder) : "general";
+        return String.format("tenants/%s/repositorio/%s/%s",
+                sanitize(tenantName), safeFolder, filename);
+    }
+
     private String resolvetenantName(String tenantId) {
-        if (tenantId == null || tenantId.isEmpty()) return "sin-tenant";
+        if (tenantId == null || tenantId.isEmpty())
+            return "sin-tenant";
         try {
             return tenantRepository.findById(tenantId)
                     .map(Tenant::getNombre)
@@ -51,7 +64,8 @@ public class S3KeyBuilderService {
     }
 
     private String resolveClienteName(String clienteId) {
-        if (clienteId == null || clienteId.isEmpty()) return "sin-cliente";
+        if (clienteId == null || clienteId.isEmpty())
+            return "sin-cliente";
         try {
             return clienteRepository.findById(clienteId)
                     .map(c -> {
@@ -68,7 +82,8 @@ public class S3KeyBuilderService {
     }
 
     private String resolvePoliticaName(String politicaId) {
-        if (politicaId == null || politicaId.isEmpty()) return "sin-politica";
+        if (politicaId == null || politicaId.isEmpty())
+            return "sin-politica";
         try {
             return politicaRepository.findById(politicaId)
                     .map(PoliticaNegocio::getNombre)
@@ -88,16 +103,19 @@ public class S3KeyBuilderService {
     }
 
     /**
-     * Limpia caracteres no permitidos en rutas S3 para mantener nombres legibles y seguros.
-     * Reemplaza caracteres especiales con guiones bajos, mantiene acentos y espacios como guiones bajos.
+     * Limpia caracteres no permitidos en rutas S3 para mantener nombres legibles y
+     * seguros.
+     * Reemplaza caracteres especiales con guiones bajos, mantiene acentos y
+     * espacios como guiones bajos.
      */
     private String sanitize(String name) {
-        if (name == null || name.isEmpty()) return "desconocido";
-        // Reemplazar caracteres no seguros para S3 keys  
+        if (name == null || name.isEmpty())
+            return "desconocido";
+        // Reemplazar caracteres no seguros para S3 keys
         return name.trim()
                 .replaceAll("[\\\\/:*?\"<>|#%&{}\\[\\]@!$^+`~=]", "_") // Caracteres no permitidos
-                .replaceAll("\\s+", "_")  // Espacios → guiones bajos
-                .replaceAll("_+", "_")    // Múltiples guiones bajos → uno solo
+                .replaceAll("\\s+", "_") // Espacios → guiones bajos
+                .replaceAll("_+", "_") // Múltiples guiones bajos → uno solo
                 .replaceAll("^_|_$", ""); // Quitar guiones bajos al inicio/final
     }
 }

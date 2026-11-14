@@ -29,11 +29,13 @@ import { TensorflowPredictionsCard } from '../../components/tensorflow-predictio
 import { RepositorioComponent } from './repositorio.component';
 import { EditorColaborativoComponent } from '../../components/editor-colaborativo/editor-colaborativo.component';
 import { ColaboracionService, ColaboradorDTO } from '../../services/colaboracion.service';
+import { DocumentoPreviewComponent } from '../../components/documento-preview/documento-preview.component';
+import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffice.service';
 
 @Component({
   selector: 'app-funcionario',
   standalone: true,
-  imports: [CommonModule, FormsModule, VoiceFillerModalComponent, RepositorioComponent, TensorflowPredictionsCard, EditorColaborativoComponent],
+  imports: [CommonModule, FormsModule, VoiceFillerModalComponent, RepositorioComponent, TensorflowPredictionsCard, EditorColaborativoComponent, DocumentoPreviewComponent],
   styles: [`
     :host { display: block; height: calc(100vh - 4rem); }
     .scrollbar-hide::-webkit-scrollbar { display: none; }
@@ -649,18 +651,40 @@ import { ColaboracionService, ColaboradorDTO } from '../../services/colaboracion
 
                    <!-- File Upload -->
                    <div>
-                      <label class="block text-[10px] font-black uppercase text-slate-500 mb-3 tracking-widest">Archivos Adjuntos</label>
+                      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <label class="block text-[10px] font-black uppercase text-slate-500 tracking-widest">Archivos Adjuntos</label>
+                        @if (tareaActiva.tramiteId) {
+                          <div class="flex items-center gap-1.5">
+                            <button type="button" (click)="crearOfficeEnTarea('word')"
+                                    class="px-2.5 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 text-[10px] font-bold cursor-pointer">
+                              + Word ONLYOFFICE
+                            </button>
+                            <button type="button" (click)="crearOfficeEnTarea('excel')"
+                                    class="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold cursor-pointer">
+                              + Excel ONLYOFFICE
+                            </button>
+                          </div>
+                        }
+                      </div>
                       <div class="grid grid-cols-2 gap-4">
                          @for (file of archivosCargados; track $index) {
-                           <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between">
-                              <div class="flex items-center gap-3">
-                                 <span class="flex items-center"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="inline mr-1 text-slate-400"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span>
+                           <div class="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2">
+                              <div class="flex items-center gap-3 min-w-0">
+                                 <span class="flex items-center shrink-0"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="inline mr-1 text-slate-400"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg></span>
                                  <div class="min-w-0">
                                     <p class="text-[11px] font-bold text-slate-200 truncate">{{ file.nombre }}</p>
                                     <p class="text-[9px] text-slate-500">{{ (file.size / 1024 / 1024) | number:'1.1-2' }} MB</p>
                                  </div>
                               </div>
-                              <button (click)="eliminarArchivo($index)" class="text-slate-400 hover:text-red-500 transition-colors flex items-center justify-center"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-red-400/80 hover:text-red-500 transition-colors"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
+                              <div class="flex items-center gap-1.5 shrink-0">
+                                @if (!file.offline) {
+                                  <button type="button" (click)="abrirPreviewArchivo(file)" title="Previsualizar / ONLYOFFICE"
+                                          class="p-1.5 rounded-lg bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/30 transition-colors cursor-pointer">
+                                    <span class="material-symbols-outlined text-sm">visibility</span>
+                                  </button>
+                                }
+                                <button (click)="eliminarArchivo($index)" class="text-slate-400 hover:text-red-500 transition-colors flex items-center justify-center"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-red-400/80 hover:text-red-500 transition-colors"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
+                              </div>
                            </div>
                          }
                          
@@ -737,10 +761,10 @@ import { ColaboracionService, ColaboradorDTO } from '../../services/colaboracion
                          <div class="p-4 rounded-2xl bg-white/[0.03] border border-white/5 flex flex-col gap-1">
                            <span class="text-[9px] font-bold text-slate-500 uppercase">{{ getFieldLabel(item.key, detalleHistorial) }}</span>
                            @if (item.value && item.value.id && (item.value.path || item.value.url)) {
-                             <a [href]="getFileUrl(item.value)" target="_blank" class="text-xs text-indigo-400 font-bold hover:underline flex items-center gap-2">
-                               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                             <button type="button" (click)="abrirPreviewArchivo(item.value)" class="text-xs text-indigo-400 font-bold hover:underline flex items-center gap-2 cursor-pointer text-left">
+                               <span class="material-symbols-outlined text-sm">visibility</span>
                                {{ item.value.nombre }}
-                             </a>
+                             </button>
                            } @else {
                              <span class="text-xs text-slate-200 font-medium">{{ item.value }}</span>
                            }
@@ -756,16 +780,16 @@ import { ColaboracionService, ColaboradorDTO } from '../../services/colaboracion
                      <p class="text-[10px] font-black text-indigo-400 uppercase tracking-widest mb-4">Documentación Adjunta</p>
                      <div class="grid grid-cols-2 gap-3">
                        @for (file of detalleHistorial.archivos; track file.id) {
-                         <a [href]="getFileUrl(file)" target="_blank"
-                            class="p-4 rounded-2xl bg-white/[0.03] border border-white/5 flex items-center gap-3 hover:bg-white/[0.05] transition-all">
+                         <button type="button" (click)="abrirPreviewArchivo(file)"
+                            class="p-4 rounded-2xl bg-white/[0.03] border border-white/5 flex items-center gap-3 hover:bg-white/[0.05] transition-all cursor-pointer text-left">
                             <div class="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center text-indigo-400">
-                              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                              <span class="material-symbols-outlined text-lg">visibility</span>
                             </div>
                             <div class="min-w-0">
                               <p class="text-xs font-bold text-slate-200 truncate">{{ file.nombre }}</p>
                               <p class="text-[9px] text-slate-500 uppercase">{{ (file.tamano || 0) / 1024 | number:'1.0-0' }} KB</p>
                             </div>
-                         </a>
+                         </button>
                        }
                      </div>
                    </div>
@@ -977,6 +1001,15 @@ import { ColaboracionService, ColaboradorDTO } from '../../services/colaboracion
         </app-editor-colaborativo>
       }
 
+      @if (previewArchivo()) {
+        <app-documento-preview
+          [fileKeyOrId]="previewArchivo()!.keyOrId"
+          [documentoId]="previewArchivo()!.documentoId || null"
+          [nombreArchivo]="previewArchivo()!.nombre"
+          (closed)="previewArchivo.set(null)">
+        </app-documento-preview>
+      }
+
       <style>
         .nav-item {
           display: flex;
@@ -1048,6 +1081,8 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
   mostrandoAddExtra = false;
   mostrarModalVoz = false;
   mostrarEditorBorrador = signal(false);
+  previewArchivo = signal<{ keyOrId: string; documentoId?: string | null; nombre: string } | null>(null);
+  private onlyOfficeSvc = inject(OnlyOfficeService);
 
   // UI Icons
   private sanitizer = inject(DomSanitizer);
@@ -1511,6 +1546,7 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
         next: (res) => {
           this.archivosCargados.push({
             id: res.id,
+            documentoId: res.documentoId || res.id,
             nombre: file.name,
             size: file.size,
             path: res.url || this.archivoService.getDownloadUrl(res.id),
@@ -1735,6 +1771,33 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
       return environment.apiUrl.replace('/api', '') + rawUrl;
     }
     return rawUrl;
+  }
+
+  abrirPreviewArchivo(file: any) {
+    this.previewArchivo.set(this.onlyOfficeSvc.buildPreviewTarget(file));
+  }
+
+  crearOfficeEnTarea(tipo: TipoPlantillaOffice) {
+    if (!this.tareaActiva?.tramiteId) return;
+    const defaultName = tipo === 'excel' ? `Anexo_${this.tareaActiva.actividadNombre || 'Calculo'}` : `Informe_${this.tareaActiva.actividadNombre || 'Documento'}`;
+    this.onlyOfficeSvc.createBlank(tipo, defaultName, this.tareaActiva.tramiteId).subscribe({
+      next: (doc) => {
+        this.archivosCargados.push({
+          id: doc.id,
+          documentoId: doc.id,
+          nombre: doc.nombreOriginal,
+          size: doc.tamanoBytes || 0,
+          path: `/api/archivos/download/${doc.id}`,
+          tipo: doc.tipoMime,
+          subidoEn: new Date().toISOString()
+        });
+        this.showToast(`Creado ${doc.nombreOriginal} para ONLYOFFICE`, 'success');
+        window.open(`/onlyoffice-editor/${doc.id}`, '_blank');
+      },
+      error: (err) => {
+        this.showToast(err?.error?.message || 'Error al crear documento ONLYOFFICE', 'error');
+      }
+    });
   }
 
   cerrarModal() { this.tareaActiva = null; }

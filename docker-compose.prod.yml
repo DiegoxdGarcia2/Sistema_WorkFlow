@@ -25,8 +25,30 @@ services:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - CORS_ALLOWED_ORIGIN=*
+      - ONLYOFFICE_ENABLED=true
+      - ONLYOFFICE_SERVER_URL=${ONLYOFFICE_SERVER_URL:-}
+      - ONLYOFFICE_JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}
+      - ONLYOFFICE_INTERNAL_BACKEND_URL=http://backend-core:8080
+      - ONLYOFFICE_INTERNAL_SERVER_URL=http://onlyoffice:80
     depends_on:
       - redis
+      - onlyoffice
+
+  onlyoffice:
+    image: onlyoffice/documentserver:latest
+    container_name: bpm-onlyoffice-prod
+    restart: always
+    ports:
+      - "8081:80"
+    environment:
+      - JWT_ENABLED=true
+      - JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}
+      - JWT_HEADER=Authorization
+      - ALLOW_PRIVATE_IP_ADDRESS=true
+      - ALLOW_META_IP_ADDRESS=true
+    volumes:
+      - onlyoffice_data_prod:/var/www/onlyoffice/Data
+      - onlyoffice_logs_prod:/var/log/onlyoffice
 
   ai-microservice:
     build:
@@ -51,9 +73,13 @@ services:
       - PORT=80
       - BACKEND_URL=http://backend-core:8080
       - AI_SERVICE_URL=http://ai-microservice:8000
+      - ONLYOFFICE_URL=http://onlyoffice:80
     depends_on:
       - backend-core
       - ai-microservice
+      - onlyoffice
 
 volumes:
   redis_data_prod:
+  onlyoffice_data_prod:
+  onlyoffice_logs_prod:

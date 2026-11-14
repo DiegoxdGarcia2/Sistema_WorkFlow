@@ -6,11 +6,13 @@ import { HttpClient } from '@angular/common/http';
 import { AuthService } from '../../services/auth.service';
 import { finalize } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { DocumentoPreviewComponent } from '../../components/documento-preview/documento-preview.component';
+import { OnlyOfficeService } from '../../services/onlyoffice.service';
 
 @Component({
   selector: 'app-monitor',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, DocumentoPreviewComponent],
   template: `
     <div class="space-y-8 animate-in fade-in duration-500">
       <!-- TABS -->
@@ -217,10 +219,10 @@ import { environment } from '../../../environments/environment';
                                     <span *ngIf="isExtraField(item.key.toString())" class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-500 text-[8px] font-black uppercase tracking-tighter">Extra</span>
                                   </div>
                                   @if (item.value && item.value.id && (item.value.path || item.value.url)) {
-                                    <a [href]="getFileUrl(item.value)" target="_blank" class="text-xs text-indigo-400 hover:underline font-bold mt-1 flex items-center gap-2">
-                                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                    <button type="button" (click)="abrirPreviewArchivo(item.value)" class="text-xs text-indigo-400 hover:underline font-bold mt-1 flex items-center gap-2 cursor-pointer text-left">
+                                      <span class="material-symbols-outlined text-sm">visibility</span>
                                       {{ item.value.nombre }}
-                                    </a>
+                                    </button>
                                   } @else {
                                     <span class="text-xs text-slate-300 font-medium mt-0.5">{{ item.value }}</span>
                                   }
@@ -235,14 +237,14 @@ import { environment } from '../../../environments/environment';
                             <p class="text-[10px] font-black text-indigo-400 uppercase tracking-widest mb-2">Documentación Adjunta</p>
                             <div class="grid grid-cols-2 gap-3">
                               @for (file of p.archivos; track file.id) {
-                                <a [href]="getFileUrl(file)" target="_blank"
-                                   class="p-3 rounded-xl bg-indigo-500/5 border border-indigo-500/20 flex items-center gap-3 hover:bg-indigo-500/10 transition-all group/file">
-                                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="text-indigo-400"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                <button type="button" (click)="abrirPreviewArchivo(file)"
+                                   class="p-3 rounded-xl bg-indigo-500/5 border border-indigo-500/20 flex items-center gap-3 hover:bg-indigo-500/10 transition-all group/file cursor-pointer text-left">
+                                  <span class="material-symbols-outlined text-lg text-indigo-400">visibility</span>
                                   <div class="min-w-0">
                                     <p class="text-[11px] font-bold text-slate-300 truncate group-hover/file:text-indigo-300">{{ file.nombreOriginal || file.nombre }}</p>
                                     <p class="text-[9px] text-slate-500 uppercase">{{ (file.tamano || file.tamanio || file.size || 0) / 1024 | number:'1.0-0' }} KB</p>
                                   </div>
-                                </a>
+                                </button>
                               }
                             </div>
                           </div>
@@ -265,6 +267,15 @@ import { environment } from '../../../environments/environment';
             <span class="font-bold text-sm tracking-wide">{{ toastMessage() }}</span>
           </div>
         </div>
+      }
+
+      @if (previewArchivo()) {
+        <app-documento-preview
+          [fileKeyOrId]="previewArchivo()!.keyOrId"
+          [documentoId]="previewArchivo()!.documentoId || null"
+          [nombreArchivo]="previewArchivo()!.nombre"
+          (closed)="previewArchivo.set(null)">
+        </app-documento-preview>
       }
     </div>
   `,
@@ -399,8 +410,14 @@ export class MonitorComponent implements OnInit {
     return rawUrl;
   }
 
+  private onlyOfficeSvc = inject(OnlyOfficeService);
   cancelingId = signal<string | null>(null);
   toastMessage = signal<string | null>(null);
+  previewArchivo = signal<{ keyOrId: string; documentoId?: string | null; nombre: string } | null>(null);
+
+  abrirPreviewArchivo(file: any) {
+    this.previewArchivo.set(this.onlyOfficeSvc.buildPreviewTarget(file));
+  }
 
   cerrarAuditoria() {
     this.detalleTramite = null;

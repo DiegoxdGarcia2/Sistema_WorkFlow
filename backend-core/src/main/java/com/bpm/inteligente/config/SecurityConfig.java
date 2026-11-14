@@ -51,6 +51,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/tenants").permitAll() // Público para login y dashboards
                 .requestMatchers("/api/archivos/download/**").permitAll() // URLs públicas y ofuscadas por UUID
                 .requestMatchers("/api/archivos/test-s3").permitAll() // Diagnóstico S3
+                .requestMatchers("/api/onlyoffice/download/**", "/api/onlyoffice/callback").permitAll() // Validado por JWT propio de ONLYOFFICE
                 .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").permitAll()
                 .requestMatchers("/actuator/**").permitAll()
                 .requestMatchers("/ws-bpm/**", "/ws-bpm-sockjs/**").permitAll()

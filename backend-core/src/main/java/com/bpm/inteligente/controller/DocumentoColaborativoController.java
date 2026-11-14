@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
 import java.util.Optional;
-import java.util.UUID;
 
 @Slf4j
 @RestController
@@ -25,112 +24,118 @@ import java.util.UUID;
 @CrossOrigin(origins = "*")
 public class DocumentoColaborativoController {
 
-    private final DocumentoColaborativoRepository repository;
-    private final UsuarioRepository usuarioRepository;
-    private final DocumentoVersionadoRepository documentoRepository;
-    private final TramiteRepository tramiteRepository;
-    private final PoliticaNegocioRepository politicaRepository;
+        private final DocumentoColaborativoRepository repository;
+        private final UsuarioRepository usuarioRepository;
+        private final DocumentoVersionadoRepository documentoRepository;
+        private final TramiteRepository tramiteRepository;
+        private final PoliticaNegocioRepository politicaRepository;
 
-    @GetMapping("/{documentoId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO')")
-    public ResponseEntity<DocumentoColaborativo> getOrCreateDocument(@PathVariable String documentoId) {
-        String userId = TenantContext.getCurrentUserId();
-        if (userId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        @GetMapping("/{documentoId}")
+        @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
+        public ResponseEntity<DocumentoColaborativo> getOrCreateDocument(@PathVariable String documentoId) {
+                String userId = TenantContext.getCurrentUserId();
+                if (userId == null) {
+                        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+                }
+
+                Usuario usuario = usuarioRepository.findById(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Usuario", "id", userId));
+
+                String deptoId = usuario.getDepartamentoId() != null && !usuario.getDepartamentoId().trim().isEmpty()
+                                ? usuario.getDepartamentoId()
+                                : "general";
+
+                String lookupId = documentoId + "_" + deptoId;
+
+                Optional<DocumentoColaborativo> docOpt = repository.findById(lookupId);
+                if (docOpt.isPresent()) {
+                        DocumentoColaborativo doc = docOpt.get();
+                        // Verificar departamento
+                        if (!deptoId.equals(doc.getDepartamentoId())
+                                        && !usuario.getRol().name().equals("ADMINISTRADOR")) {
+                                log.warn("Usuario {} intentó acceder a documento de depto {} pero pertenece a {}",
+                                                usuario.getEmail(), doc.getDepartamentoId(), deptoId);
+                                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+                        }
+                        return ResponseEntity.ok(doc);
+                }
+
+                // Si no existe, cargar DocumentoVersionado para resolver metadatos
+                DocumentoVersionado docVer = documentoRepository.findById(documentoId)
+                                .orElseThrow(() -> new ResourceNotFoundException("DocumentoVersionado", "id",
+                                                documentoId));
+
+                Tramite tramite = tramiteRepository.findById(docVer.getTramiteId())
+                                .orElseThrow(() -> new ResourceNotFoundException("Tramite", "id",
+                                                docVer.getTramiteId()));
+
+                // Obtener nombres de Política
+                String politicaNombre = "Sin Política";
+                if (tramite.getPoliticaId() != null) {
+                        politicaNombre = politicaRepository.findById(tramite.getPoliticaId())
+                                        .map(com.bpm.inteligente.domain.PoliticaNegocio::getNombre)
+                                        .orElse("Sin Política");
+                }
+
+                String clienteNombre = tramite.getClienteNombre() != null
+                                && !tramite.getClienteNombre().trim().isEmpty()
+                                                ? tramite.getClienteNombre()
+                                                : "Cliente Desconocido";
+
+                // Crear una nueva nota colaborativa inicial para este documento y departamento
+                DocumentoColaborativo doc = DocumentoColaborativo.builder()
+                                .id(lookupId)
+                                .politicaNombre(politicaNombre)
+                                .clienteNombre(clienteNombre)
+                                .departamentoId(deptoId)
+                                .titulo("Notas: " + docVer.getNombreOriginal())
+                                .contenido("# Notas de Trabajo Colaborativo - " + docVer.getNombreOriginal() + "\n\n" +
+                                                "**Archivo Original:** " + docVer.getNombreOriginal() + "\n" +
+                                                "**Política:** " + politicaNombre + "\n" +
+                                                "**Cliente:** " + clienteNombre + "\n\n" +
+                                                "Comienza a redactar notas, revisiones o reportes colaborativos sobre este documento aquí...")
+                                .ultimoEditor(usuario.getNombre() + " " + usuario.getApellido())
+                                .actualizadoEn(Instant.now())
+                                .build();
+
+                doc = repository.save(doc);
+                log.info("Creado nuevo documento colaborativo asociado al archivo {} y depto {} con ID: {}",
+                                docVer.getNombreOriginal(), deptoId, doc.getId());
+
+                return ResponseEntity.ok(doc);
         }
 
-        Usuario usuario = usuarioRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Usuario", "id", userId));
+        @PutMapping("/{id}")
+        @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
+        public ResponseEntity<DocumentoColaborativo> saveDocument(
+                        @PathVariable String id,
+                        @RequestBody DocumentoColaborativo docBody) {
 
-        String deptoId = usuario.getDepartamentoId() != null && !usuario.getDepartamentoId().trim().isEmpty()
-                ? usuario.getDepartamentoId() : "general";
+                String userId = TenantContext.getCurrentUserId();
+                if (userId == null) {
+                        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+                }
 
-        String lookupId = documentoId + "_" + deptoId;
+                Usuario usuario = usuarioRepository.findById(userId)
+                                .orElseThrow(() -> new ResourceNotFoundException("Usuario", "id", userId));
 
-        Optional<DocumentoColaborativo> docOpt = repository.findById(lookupId);
-        if (docOpt.isPresent()) {
-            DocumentoColaborativo doc = docOpt.get();
-            // Verificar departamento
-            if (!deptoId.equals(doc.getDepartamentoId()) && !usuario.getRol().name().equals("ADMINISTRADOR")) {
-                log.warn("Usuario {} intentó acceder a documento de depto {} pero pertenece a {}",
-                        usuario.getEmail(), doc.getDepartamentoId(), deptoId);
-                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-            }
-            return ResponseEntity.ok(doc);
+                DocumentoColaborativo doc = repository.findById(id)
+                                .orElseThrow(() -> new ResourceNotFoundException("DocumentoColaborativo", "id", id));
+
+                // Validación de departamento
+                String deptoId = usuario.getDepartamentoId() != null ? usuario.getDepartamentoId() : "general";
+                if (!deptoId.equals(doc.getDepartamentoId()) && !usuario.getRol().name().equals("ADMINISTRADOR")) {
+                        log.warn("Usuario {} intentó editar un documento del departamento {} pero pertenece a {}",
+                                        usuario.getEmail(), doc.getDepartamentoId(), deptoId);
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+                }
+
+                doc.setContenido(docBody.getContenido());
+                doc.setTitulo(docBody.getTitulo() != null ? docBody.getTitulo() : doc.getTitulo());
+                doc.setUltimoEditor(usuario.getNombre() + " " + usuario.getApellido());
+                doc.setActualizadoEn(Instant.now());
+
+                DocumentoColaborativo saved = repository.save(doc);
+                return ResponseEntity.ok(saved);
         }
-
-        // Si no existe, cargar DocumentoVersionado para resolver metadatos
-        DocumentoVersionado docVer = documentoRepository.findById(documentoId)
-                .orElseThrow(() -> new ResourceNotFoundException("DocumentoVersionado", "id", documentoId));
-
-        Tramite tramite = tramiteRepository.findById(docVer.getTramiteId())
-                .orElseThrow(() -> new ResourceNotFoundException("Tramite", "id", docVer.getTramiteId()));
-
-        // Obtener nombres de Política
-        String politicaNombre = "Sin Política";
-        if (tramite.getPoliticaId() != null) {
-            politicaNombre = politicaRepository.findById(tramite.getPoliticaId())
-                    .map(com.bpm.inteligente.domain.PoliticaNegocio::getNombre)
-                    .orElse("Sin Política");
-        }
-
-        String clienteNombre = tramite.getClienteNombre() != null && !tramite.getClienteNombre().trim().isEmpty()
-                ? tramite.getClienteNombre() : "Cliente Desconocido";
-
-        // Crear una nueva nota colaborativa inicial para este documento y departamento
-        DocumentoColaborativo doc = DocumentoColaborativo.builder()
-                .id(lookupId)
-                .politicaNombre(politicaNombre)
-                .clienteNombre(clienteNombre)
-                .departamentoId(deptoId)
-                .titulo("Notas: " + docVer.getNombreOriginal())
-                .contenido("# Notas de Trabajo Colaborativo - " + docVer.getNombreOriginal() + "\n\n" +
-                        "**Archivo Original:** " + docVer.getNombreOriginal() + "\n" +
-                        "**Política:** " + politicaNombre + "\n" +
-                        "**Cliente:** " + clienteNombre + "\n\n" +
-                        "Comienza a redactar notas, revisiones o reportes colaborativos sobre este documento aquí...")
-                .ultimoEditor(usuario.getNombre() + " " + usuario.getApellido())
-                .actualizadoEn(Instant.now())
-                .build();
-
-        doc = repository.save(doc);
-        log.info("Creado nuevo documento colaborativo asociado al archivo {} y depto {} con ID: {}", 
-                docVer.getNombreOriginal(), deptoId, doc.getId());
-
-        return ResponseEntity.ok(doc);
-    }
-
-    @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO')")
-    public ResponseEntity<DocumentoColaborativo> saveDocument(
-            @PathVariable String id,
-            @RequestBody DocumentoColaborativo docBody) {
-
-        String userId = TenantContext.getCurrentUserId();
-        if (userId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-
-        Usuario usuario = usuarioRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Usuario", "id", userId));
-
-        DocumentoColaborativo doc = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("DocumentoColaborativo", "id", id));
-
-        // Validación de departamento
-        String deptoId = usuario.getDepartamentoId() != null ? usuario.getDepartamentoId() : "general";
-        if (!deptoId.equals(doc.getDepartamentoId()) && !usuario.getRol().name().equals("ADMINISTRADOR")) {
-            log.warn("Usuario {} intentó editar un documento del departamento {} pero pertenece a {}",
-                    usuario.getEmail(), doc.getDepartamentoId(), deptoId);
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-
-        doc.setContenido(docBody.getContenido());
-        doc.setTitulo(docBody.getTitulo() != null ? docBody.getTitulo() : doc.getTitulo());
-        doc.setUltimoEditor(usuario.getNombre() + " " + usuario.getApellido());
-        doc.setActualizadoEn(Instant.now());
-
-        DocumentoColaborativo saved = repository.save(doc);
-        return ResponseEntity.ok(saved);
-    }
 }

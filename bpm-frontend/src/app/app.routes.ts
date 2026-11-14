@@ -40,6 +40,11 @@ export const routes: Routes = [
     canActivate: [authGuard, roleGuard(['ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO'])],
     loadComponent: () => import('./pages/funcionario/funcionario.component').then(m => m.FuncionarioComponent),
   },
+  {
+    path: 'onlyoffice-editor/:id',
+    canActivate: [authGuard, roleGuard(['ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO'])],
+    loadComponent: () => import('./pages/onlyoffice-editor/onlyoffice-editor.component').then(m => m.OnlyofficeEditorComponent),
+  },
   // ── Portal del Cliente (Público / Autenticado) ──
   {
     path: 'registro-cliente',

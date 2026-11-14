@@ -19,8 +19,28 @@ export class ArchivoService {
     return this.http.post(`${this.baseUrl}/upload`, formData);
   }
 
+  subirDocumentoGeneral(file: File, tramiteId?: string, clasificacion = 'GENERAL'): Observable<any> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (tramiteId) {
+      formData.append('tramiteId', tramiteId);
+    }
+    formData.append('clasificacion', clasificacion);
+    return this.http.post(`${environment.apiUrl}/documentos/upload-general`, formData);
+  }
+
+  subirNuevaVersion(tramiteId: string, documentoId: string, file: File): Observable<any> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.http.put(`${environment.apiUrl}/tramites/${tramiteId}/documentos/${documentoId}`, formData);
+  }
+
   getDownloadUrl(id: string, cloudUrl?: string): string {
     if (cloudUrl) return cloudUrl;
     return `${this.baseUrl}/download/${id}`;
+  }
+
+  getPreviewUrl(idOrKey: string): string {
+    return `${this.baseUrl}/preview/${idOrKey}`;
   }
 }

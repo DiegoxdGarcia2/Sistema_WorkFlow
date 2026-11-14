@@ -32,10 +32,26 @@ public class DocumentoVersionado {
 
     private String nombreOriginal;
 
+    private String tipoMime;
+
+    private Long tamanoBytes;
+
+    @Builder.Default
+    private String clasificacion = "GENERAL"; // GENERAL, CONFIDENCIAL, CONTRATO
+
+    private String origen; // SUBIDA_TRAMITE, ONLYOFFICE, COMPILACION_BORRADOR, REPOSITORIO
+
+    private String creadoPorUsuarioId;
+
+    private String departamentoOrigenId;
+
     private int versionActual;
 
     @Builder.Default
     private List<Revision> historial = new ArrayList<>();
+
+    @Builder.Default
+    private List<PermisoDocumento> permisos = new ArrayList<>();
 
     @Builder.Default
     private String estado = "ACTIVO"; // ACTIVO, ELIMINADO
