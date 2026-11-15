@@ -16,6 +16,9 @@ export class App implements OnInit {
   primaryColor = '#6366f1';
   secondaryColor = '#0ea5e9';
 
+  primaries = ['#6366f1', '#10b981', '#0ea5e9', '#8b5cf6', '#f43f5e', '#f59e0b'];
+  secondaries = ['#0ea5e9', '#14b8a6', '#10b981', '#d946ef', '#f97316', '#64748b'];
+
   presetPrimary = [
     { name: 'Indigo (Default)', hex: '#6366f1' },
     { name: 'Esmeralda', hex: '#10b981' },

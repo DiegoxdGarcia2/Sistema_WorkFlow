@@ -74,33 +74,41 @@ export class ChatbotService {
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      const processLine = (line: string) => {
+        if (!line.startsWith('data:')) return;
+        const dataStr = line.substring(5).trim();
+        if (!dataStr) return;
+
+        try {
+          const data = JSON.parse(dataStr);
+          if (data.done) {
+            streamTerminatedGracefully = true;
+            onDone(data);
+          } else if (data.text) {
+            onChunk(data.text);
+          }
+        } catch (e) {
+          console.warn('Error parseando JSON de SSE:', dataStr);
+        }
+      };
 
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
 
-        const chunk = decoder.decode(value, { stream: true });
-        // Un chunk de SSE puede contener múltiples líneas 'data: {...}\n\n'
-        const lines = chunk.split('\n');
-        
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
         for (const line of lines) {
-          if (line.startsWith('data:')) {
-            const dataStr = line.substring(5).trim();
-            if (!dataStr) continue;
-            
-            try {
-              const data = JSON.parse(dataStr);
-              if (data.done) {
-                streamTerminatedGracefully = true;
-                onDone(data);
-              } else if (data.text) {
-                onChunk(data.text);
-              }
-            } catch (e) {
-              console.warn('Error parseando JSON de SSE:', dataStr);
-            }
-          }
+          processLine(line);
         }
+      }
+
+      if (buffer.trim()) {
+        processLine(buffer);
       }
     } catch (error) {
       if (!streamTerminatedGracefully) {

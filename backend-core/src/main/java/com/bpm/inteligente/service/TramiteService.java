@@ -254,10 +254,12 @@ public class TramiteService {
             }
         }
         
-        // Trámites por nombre o CI guardados directamente en el documento (por si se creó sin ID de cliente asociado)
+        // Trámites por nombre, CI o codigoSeguimiento guardados en el documento
+        final String cleanTermino = termino.replaceFirst("^#", "").trim().toLowerCase();
         List<Tramite> porDatos = tramiteRepo.findAll().stream()
-                .filter(t -> (t.getDocumentoCliente() != null && t.getDocumentoCliente().toLowerCase().contains(termino.toLowerCase())) ||
-                             (t.getClienteNombre() != null && t.getClienteNombre().toLowerCase().contains(termino.toLowerCase())))
+                .filter(t -> (t.getDocumentoCliente() != null && t.getDocumentoCliente().toLowerCase().contains(cleanTermino)) ||
+                             (t.getClienteNombre() != null && t.getClienteNombre().toLowerCase().contains(cleanTermino)) ||
+                             (t.getCodigoSeguimiento() != null && t.getCodigoSeguimiento().replaceFirst("^#", "").toLowerCase().contains(cleanTermino)))
                 .toList();
         
         for (Tramite t : porDatos) {

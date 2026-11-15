@@ -174,15 +174,27 @@ export class ChatbotComponent implements AfterViewChecked {
 
   formatMarkdown(text: string): string {
     if (!text) return '';
-    
-    let html = text
+
+    // Eliminar bloque <!--NAV:...--> completo o parcial durante el streaming para evitar warnings de sanitización
+    const cleanText = text
+      .replace(/<!--NAV:[\s\S]*$/i, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<!-{0,2}$/, '')
+      .trim();
+
+    if (!cleanText) return '';
+
+    const html = cleanText
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
       // Negritas: **texto** -> <b>texto</b>
       .replace(/\*\*(.*?)\*\*/g, '<b class="text-emerald-400 font-bold">$1</b>')
       // Listas: * item -> • item con margen
       .replace(/^\* (.*?)$/gm, '<div class="pl-2 my-1 flex gap-2"><span>•</span><span>$1</span></div>')
       // Saltos de línea
       .replace(/\n/g, '<br/>');
-      
+
     return html;
   }
 

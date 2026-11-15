@@ -190,3 +190,12 @@ html.theme-light .border-white\/30 { border-color: rgba(15, 23, 42, 0.35) !impor
 html.theme-light .divide-white\/5 > * + * { border-color: rgba(15, 23, 42, 0.08) !important; }
 html.theme-light .divide-white\/10 > * + * { border-color: rgba(15, 23, 42, 0.14) !important; }
 
+/* ─── FlowPulse Stitch Typography Utilities ─── */
+.font-mono-data {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+.font-mono-badge {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-feature-settings: "tnum" 1;
+}
+

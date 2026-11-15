@@ -41,8 +41,10 @@ async def chatbot_chat(request: ChatbotRequest):
     messages.append({"role": "user", "content": request.mensaje})
 
     async def generate_stream():
-        """Generador SSE que lee el stream de Groq y emite chunks."""
+        """Generador SSE que lee el stream del LLM y emite chunks sin exponer <!--NAV:...-->."""
         full_response = ""
+        pending_nav_buffer = ""
+        suppressing_nav = False
         try:
             stream = groq_client.chat.completions.create(
                 model=GROQ_MODEL,
@@ -57,9 +59,42 @@ async def chatbot_chat(request: ChatbotRequest):
                 if delta.content:
                     text = delta.content
                     full_response += text
-                    # Emitir chunk como SSE
-                    sse_data = json.dumps({"text": text}, ensure_ascii=False)
-                    yield f"data: {sse_data}\n\n"
+                    if suppressing_nav:
+                        continue
+
+                    pending_nav_buffer += text
+                    nav_idx = pending_nav_buffer.find("<!--")
+                    if nav_idx != -1:
+                        visible_part = pending_nav_buffer[:nav_idx]
+                        if visible_part:
+                            sse_data = json.dumps({"text": visible_part}, ensure_ascii=False)
+                            yield f"data: {sse_data}\n\n"
+                        tail = pending_nav_buffer[nav_idx:]
+                        if tail.startswith("<!--NAV:") or "<!--NAV:".startswith(tail):
+                            pending_nav_buffer = tail
+                            if tail.startswith("<!--NAV:"):
+                                suppressing_nav = True
+                            continue
+                        # No era <!--NAV:, emitir todo
+                        sse_data = json.dumps({"text": tail}, ensure_ascii=False)
+                        yield f"data: {sse_data}\n\n"
+                        pending_nav_buffer = ""
+                    else:
+                        # Conservar posible sufijo '<', '<!', '<!-' entre chunks
+                        hold_len = 0
+                        for k in (3, 2, 1):
+                            if pending_nav_buffer.endswith("<!--"[:k]):
+                                hold_len = k
+                                break
+                        emit_part = pending_nav_buffer[:-hold_len] if hold_len else pending_nav_buffer
+                        pending_nav_buffer = pending_nav_buffer[-hold_len:] if hold_len else ""
+                        if emit_part:
+                            sse_data = json.dumps({"text": emit_part}, ensure_ascii=False)
+                            yield f"data: {sse_data}\n\n"
+
+            if not suppressing_nav and pending_nav_buffer and not pending_nav_buffer.startswith("<!--NAV:"):
+                sse_data = json.dumps({"text": pending_nav_buffer}, ensure_ascii=False)
+                yield f"data: {sse_data}\n\n"
 
             # Parsear navegación y acciones del bloque <!--NAV:...--> al final
             ruta_navegacion = None
@@ -78,6 +113,9 @@ async def chatbot_chat(request: ChatbotRequest):
                     acciones = nav_data.get("acciones", [])
                 except (json.JSONDecodeError, IndexError):
                     pass
+
+            if not visible_text:
+                visible_text = "Aquí tienes las opciones disponibles."
 
             # Evento final con metadata
             done_data = json.dumps({

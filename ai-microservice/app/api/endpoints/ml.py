@@ -16,9 +16,33 @@ from app.schemas import (
     PredictRouteRequest,
     PredictRouteResponse,
 )
-from ml_service import ejecutar_pipeline_completo
+from ml_service import ejecutar_pipeline_completo, obtener_metricas_flowpulse
 
 router = APIRouter()
+
+@router.get("/flowpulse/summary")
+async def get_flowpulse_summary(
+    politicaId: Optional[str] = None,
+    tenantId: Optional[str] = None,
+    slaHorasMeta: float = 24.0,
+    cluster: Optional[str] = None,
+):
+    """
+    Retorna el resumen analítico estructurado para el tablero ejecutivo FlowPulse.
+    """
+    try:
+        resultado = await obtener_metricas_flowpulse(
+            groq_client,
+            politicaId,
+            tenantId,
+            sla_horas_meta=slaHorasMeta,
+            cluster=cluster,
+        )
+        return resultado
+    except Exception as e:
+        import logging
+        logging.error("Error obteniendo resumen FlowPulse: %s", str(e))
+        raise HTTPException(status_code=500, detail=str(e))
 
 # Helper para reporte dinámico (Date String)
 def DateNowStr() -> str:
@@ -345,6 +369,277 @@ async def train_tf_models():
         logging.exception("Error en train_tf_models")
         raise HTTPException(status_code=500, detail=f"Error durante re-entrenamiento: {str(e)}")
 
+ALLOWED_ANALYTICS_COLLECTIONS = [
+    "tramites",
+    "registros_actividad",
+    "clientes",
+    "departamentos",
+    "cargos",
+    "usuarios",
+    "audit_log",
+    "politicas_negocio",
+    "proyectos",
+]
+
+NLP_SCHEMAS_INFO = """
+Colecciones reales disponibles en MongoDB (bpm_inteligente):
+
+1. 'registros_actividad': Historial de ejecución de actividades/tareas. (NOTA: NO tiene campo politicaId; se relaciona con 'tramites' vía tramiteId).
+   - _id: string
+   - tramiteId: string (referencia a tramites._id)
+   - actividadId: string
+   - actividadNombre: string (nombre legible de la actividad)
+   - departamentoId: string (referencia a departamentos._id; usar $lookup para obtener departamentos.nombre)
+   - tenantId: string
+   - estado: string ("HECHO", "EN_PROGRESO", "PENDIENTE", "CANCELADO")
+   - ejecutadoPor: string (nombre completo del funcionario)
+   - ejecutadoPorId: string (referencia a usuarios._id)
+   - asignadoEn: Date
+   - completadoEn: Date (null si aún no finaliza)
+
+2. 'tramites': Instancias de procesos/trámites.
+   - _id: string
+   - politicaId: string (referencia a politicas_negocio._id; usar $lookup para obtener politicas_negocio.nombre)
+   - tenantId: string
+   - estado: string ("COMPLETADO", "EN_PROGRESO", "INICIADO", "CANCELADO")
+   - iniciadoEn: Date
+   - finalizadoEn: Date (null si no está completado)
+   - codigoSeguimiento: string
+   - clienteId: string
+   - documentoCliente: string
+   - clienteNombre: string
+
+3. 'clientes': Base de clientes (NO tiene politicaId).
+   - _id: string, tenantId: string, nombre: string, apellido: string, ci: string, correo: string, telefono: string, direccion: string, creadoEn: Date
+
+4. 'departamentos': Departamentos organizacionales (NO tiene politicaId).
+   - _id: string, tenantId: string, nombre: string, codigo: string, ubicacion: string, presupuesto: number
+
+5. 'cargos': Escala salarial y cargos (NO tiene politicaId).
+   - _id: ObjectId, tenantId: string, nombre: string, codigo: string, salarioBase: number, nivel: string
+
+6. 'usuarios': Personal y clientes registrados (NO tiene politicaId).
+   - _id: string, tenantId: string, nombre: string, apellido: string, email: string, rol: string ("ADMINISTRADOR", "DISENADOR", "FUNCIONARIO", "CLIENTE"), cargo: string, departamento: string, departamentoId: string, activo: boolean
+
+7. 'politicas_negocio': Definiciones de flujos/procesos.
+   - _id: string/ObjectId, tenantId: string, proyectoId: string, nombre: string, version: number, estaActiva: boolean
+
+8. 'audit_log': Bitácora de auditoría del sistema (NO tiene politicaId).
+   - _id: string, tenantId: string, usuarioId: string, usuarioNombre: string, accion: string, entidad: string, detalle: string, timestamp: Date
+
+9. 'proyectos': Proyectos que agrupan procesos (NO tiene politicaId).
+   - _id: string, tenantId: string, nombre: string, responsable: string, estado: string
+"""
+
+
+def _validate_and_scope_pipeline(
+    db,
+    collection_name: str,
+    pipeline: list,
+    tenant_id: Optional[str],
+    politica_id: Optional[str],
+) -> list:
+    """Validates collection allowlist, blocks destructive Mongo operators, and injects strict tenant/process isolation."""
+    if collection_name not in ALLOWED_ANALYTICS_COLLECTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Colección no permitida: {collection_name}. Las permitidas son: {ALLOWED_ANALYTICS_COLLECTIONS}",
+        )
+
+    pipeline_str = json.dumps(pipeline).lower()
+    destructive_ops = ["$out", "$merge", "$write", "$eval", "$runcommand", "$accumulator", "$function"]
+    for op in destructive_ops:
+        if op in pipeline_str:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Operador no permitido detectado en la agregación: {op}",
+            )
+
+    scoped_pipeline = []
+    stage_order = {
+        "$match": 0, "$addFields": 1, "$set": 1, "$lookup": 2,
+        "$unwind": 3, "$group": 4, "$project": 5, "$sort": 6, "$limit": 7,
+    }
+    for stage in pipeline:
+        if not isinstance(stage, dict) or not stage:
+            continue
+        if len(stage) > 1:
+            for k in sorted(stage.keys(), key=lambda key: stage_order.get(key, 99)):
+                scoped_pipeline.append({k: _sanitize_aggregation_node(stage[k])})
+        else:
+            scoped_pipeline.append({k: _sanitize_aggregation_node(v) for k, v in stage.items()})
+    if tenant_id or politica_id:
+        tenant_match: dict = {}
+        if tenant_id:
+            tenant_match["tenantId"] = tenant_id
+
+        if politica_id:
+            from bson import ObjectId
+            pol_val = {"$in": [politica_id, ObjectId(politica_id)]} if ObjectId.is_valid(politica_id) else politica_id
+            if collection_name == "tramites":
+                tenant_match["politicaId"] = pol_val
+            elif collection_name == "registros_actividad":
+                # registros_actividad no tiene politicaId; resolver tramiteIds reales de esa política
+                t_query = {"politicaId": pol_val}
+                if tenant_id:
+                    t_query["tenantId"] = tenant_id
+                matched_tids = [str(t["_id"]) for t in db["tramites"].find(t_query, {"_id": 1})]
+                tenant_match["tramiteId"] = {"$in": matched_tids}
+
+        if tenant_match:
+            has_match = False
+            for stage in scoped_pipeline:
+                if isinstance(stage, dict) and "$match" in stage and isinstance(stage["$match"], dict):
+                    stage["$match"].update(tenant_match)
+                    has_match = True
+                    break
+            if not has_match:
+                scoped_pipeline.insert(0, {"$match": tenant_match})
+
+    return scoped_pipeline
+
+
+def _serialize_mongo_docs(data):
+    """Recursively converts MongoDB datetimes and ObjectIds into JSON-serializable values."""
+    if isinstance(data, list):
+        return [_serialize_mongo_docs(item) for item in data]
+    if isinstance(data, dict):
+        return {k: _serialize_mongo_docs(v) for k, v in data.items()}
+    if hasattr(data, "isoformat"):
+        return data.isoformat()
+    if data.__class__.__name__ == "ObjectId":
+        return str(data)
+    return data
+
+
+def _sanitize_aggregation_node(node):
+    """Repara errores sintácticos frecuentes de LLM en expresiones de MongoDB ($cond / $expr)."""
+    if isinstance(node, list):
+        return [_sanitize_aggregation_node(item) for item in node]
+    if isinstance(node, dict):
+        if "$cond" in node and isinstance(node["$cond"], list) and len(node["$cond"]) == 1 and isinstance(node["$cond"][0], dict):
+            inner = dict(node["$cond"][0])
+            if "then" in inner and "else" in inner:
+                then_v = _sanitize_aggregation_node(inner.pop("then"))
+                else_v = _sanitize_aggregation_node(inner.pop("else"))
+                if_v = _sanitize_aggregation_node(inner.pop("if") if "if" in inner else inner)
+                return {"$cond": {"if": if_v, "then": then_v, "else": else_v}}
+        # Si un bloque tiene tanto $and/$ne como $expr hermanos dentro de una expresión agregada, combinarlos
+        if "$expr" in node and len(node) > 1 and any(k.startswith("$") and k != "$expr" for k in node):
+            other_parts = {k: v for k, v in node.items() if k != "$expr"}
+            expr_part = node["$expr"]
+            return {"$and": [_sanitize_aggregation_node(other_parts), _sanitize_aggregation_node(expr_part)]}
+        return {k: _sanitize_aggregation_node(v) for k, v in node.items()}
+    return node
+
+
+def _parse_llm_aggregation_plan(raw_content: str) -> tuple[Optional[str], list]:
+    """Extrae collection y pipeline de la respuesta JSON del LLM tolerando variantes de clave o fences."""
+    cleaned = (raw_content or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`")
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:].strip()
+    data = json.loads(cleaned)
+    if not isinstance(data, dict):
+        return None, []
+    collection_name = (
+        data.get("collection")
+        or data.get("coleccion")
+        or data.get("collectionName")
+    )
+    if isinstance(collection_name, str):
+        collection_name = collection_name.strip()
+    pipeline = data.get("pipeline") or []
+    if not isinstance(pipeline, list):
+        pipeline = []
+    pipeline = _sanitize_aggregation_node(pipeline)
+    return collection_name, pipeline
+
+
+def _build_nlp_system_prompt() -> str:
+    return f"""Eres un Ingeniero de Datos y experto en MongoDB de alta precisión.
+Tu tarea es traducir una consulta en lenguaje natural del usuario a un Aggregation Pipeline válido de MongoDB.
+
+Contexto del esquema real de la Base de Datos:
+{NLP_SCHEMAS_INFO}
+
+Reglas críticas de generación:
+1. Selecciona la colección principal exacta de la lista permitida ({", ".join(ALLOWED_ANALYTICS_COLLECTIONS)}).
+2. Siempre que la consulta incluya "por <dimensión>" o pida conteos, totales, promedios o sumas, DEBES incluir una etapa `$group` agrupando por esa dimensión y calculando al menos una métrica numérica (`$sum`, `$avg`), seguida de `$sort`. Nunca devuelvas documentos crudos sin `$group` para consultas agregadas.
+3. Para calcular duración en horas entre fechas (`finalizadoEn` vs `iniciadoEn` en `tramites`, o `completadoEn` vs `asignadoEn` en `registros_actividad`):
+   - En la primera etapa `$match` pon campos top-level: `{{"iniciadoEn": {{"$ne": null}}, "finalizadoEn": {{"$ne": null}}, "$expr": {{"$gte": ["$finalizadoEn", "$iniciadoEn"]}}}}` (o `asignadoEn`/`completadoEn`).
+   - Luego calcula la duración en horas en un `$addFields`: `{{"$addFields": {{"duracionHoras": {{"$divide": [{{"$subtract": ["$finalizadoEn", "$iniciadoEn"]}}, 3600000]}}}}}}` (NO metas `$expr` ni claves mixtas dentro de `$cond`).
+   - Luego haz `$group` con `$avg: "$duracionHoras"` y al final `$project` con `{{"$round": ["$horasPromedio", 2]}}`.
+4. Cuando agrupes por `departamentoId` o `politicaId`, usa `$lookup` hacia `departamentos` o `politicas_negocio` + `$unwind` (con `preserveNullAndEmptyArrays: true`) para mostrar el campo `nombre` legible en lugar del UUID.
+5. Nunca uses operadores de escritura ($out, $merge, $write, $destroy).
+
+Ejemplos exactos válidos:
+- Pregunta: "Actividades ejecutadas por funcionario"
+  {{"collection": "registros_actividad", "pipeline": [{{"$match": {{"ejecutadoPor": {{"$nin": [null, ""]}}}}}}, {{"$group": {{"_id": "$ejecutadoPor", "actividadesEjecutadas": {{"$sum": 1}}}}}}, {{"$sort": {{"actividadesEjecutadas": -1}}}}, {{"$project": {{"_id": 0, "funcionario": "$_id", "actividadesEjecutadas": 1}}}}]}}
+- Pregunta: "Ejecuciones y horas promedio de actividades por departamento"
+  {{"collection": "registros_actividad", "pipeline": [{{"$match": {{"asignadoEn": {{"$ne": null}}, "completadoEn": {{"$ne": null}}, "$expr": {{"$gte": ["$completadoEn", "$asignadoEn"]}}}}}}, {{"$addFields": {{"duracionHoras": {{"$divide": [{{"$subtract": ["$completadoEn", "$asignadoEn"]}}, 3600000]}}}}}}, {{"$lookup": {{"from": "departamentos", "localField": "departamentoId", "foreignField": "_id", "as": "depto"}}}}, {{"$unwind": {{"path": "$depto", "preserveNullAndEmptyArrays": true}}}}, {{"$group": {{"_id": {{"$ifNull": ["$depto.nombre", "Sin Departamento"]}}, "ejecuciones": {{"$sum": 1}}, "horasPromedio": {{"$avg": "$duracionHoras"}}}}}}, {{"$project": {{"_id": 0, "departamento": "$_id", "ejecuciones": 1, "horasPromedio": {{"$round": ["$horasPromedio", 2]}}}}}}, {{"$sort": {{"ejecuciones": -1}}}}]}}
+
+6. Responde ESTRICTAMENTE con un objeto JSON válido con las claves exactas "collection" y "pipeline":
+{{
+  "collection": "nombre_de_la_coleccion",
+  "pipeline": [ ... ]
+}}
+"""
+
+
+async def _generate_validated_plan(
+    db,
+    query: str,
+    tenant_id: Optional[str],
+    politica_id: Optional[str],
+    history: Optional[list] = None,
+) -> tuple[str, list]:
+    """Solicita al LLM el plan JSON de agregación (con 1 reintento si omite colección) y lo valida/aísla."""
+    system_prompt = _build_nlp_system_prompt()
+    user_content = f"Consulta: \"{query}\"\n"
+    if politica_id:
+        user_content += f"Filtrar por proceso/política (politicaId): \"{politica_id}\"\n"
+    if tenant_id:
+        user_content += f"Filtrar por tenantId: \"{tenant_id}\"\n"
+
+    messages = [{"role": "system", "content": system_prompt}]
+    if history:
+        for msg in history:
+            role = "assistant" if msg.role in ("assistant", "system") else "user"
+            messages.append({"role": role, "content": msg.content})
+    messages.append({"role": "user", "content": user_content})
+
+    last_collection = None
+    last_pipeline: list = []
+    for attempt in range(2):
+        response = groq_client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=messages,
+            temperature=0.0,
+            response_format={"type": "json_object"},
+        )
+        raw_content = response.choices[0].message.content if response.choices else ""
+        collection_name, pipeline = _parse_llm_aggregation_plan(raw_content)
+        last_collection, last_pipeline = collection_name, pipeline
+        if collection_name in ALLOWED_ANALYTICS_COLLECTIONS and isinstance(pipeline, list):
+            scoped = _validate_and_scope_pipeline(
+                db, collection_name, pipeline, tenant_id, politica_id
+            )
+            return collection_name, scoped
+        if attempt == 0:
+            messages.append({"role": "assistant", "content": raw_content or "{}"})
+            messages.append({
+                "role": "user",
+                "content": f"El JSON anterior omitió una colección válida en 'collection'. Responde SOLO JSON válido con 'collection' perteneciente a {ALLOWED_ANALYTICS_COLLECTIONS} y 'pipeline' como lista.",
+            })
+
+    scoped = _validate_and_scope_pipeline(
+        db, last_collection, last_pipeline, tenant_id, politica_id
+    )
+    return last_collection, scoped
+
+
 @router.post("/nl-to-aggregation")
 async def nl_to_aggregation(req: NlToAggregationRequest):
     """
@@ -352,167 +647,32 @@ async def nl_to_aggregation(req: NlToAggregationRequest):
     lo ejecuta directamente sobre la base de datos y retorna los resultados formateados.
     """
     if not groq_client:
-        raise HTTPException(status_code=400, detail="Groq no configurado.")
-    
+        raise HTTPException(status_code=400, detail="Proveedor LLM no configurado.")
+
     from database import get_db
     db = get_db()
     if db is None:
         raise HTTPException(status_code=500, detail="No se pudo conectar a la base de datos.")
-        
+
     try:
-        schemas_info = """
-Colecciones disponibles en MongoDB:
-
-1. 'registros_actividad': Registro histórico detallado de la ejecución de cada tarea/actividad.
-   Estructura:
-   - tramiteId: string (ID del trámite al que pertenece)
-   - actividadId: string (ID de la actividad)
-   - actividadNombre: string (Nombre legible de la actividad)
-   - departamentoId: string (ID del departamento asignado)
-   - tenantId: string (ID del tenant/empresa)
-   - estado: string ("HECHO", "EN_PROGRESO", "CANCELADO")
-   - ejecutadoPor: string (Nombre del usuario que la completó)
-   - ejecutadoPorId: string (ID del usuario)
-   - asignadoEn: Date/ISODate (Fecha de inicio/asignación de la actividad)
-   - completadoEn: Date/ISODate (Fecha de finalización de la actividad)
-
-2. 'tramites': Instancias de procesos de trámites iniciados por clientes.
-   Estructura:
-   - _id: string (ID único del trámite)
-   - politicaId: string (ID del flujo/política de negocio)
-   - tenantId: string (ID del tenant/empresa)
-   - estado: string ("COMPLETADO", "EN_PROGRESO", "CANCELADO")
-   - iniciadoEn: Date/ISODate (Fecha de inicio del trámite)
-   - finalizadoEn: Date/ISODate (Fecha de finalización)
-   - codigoSeguimiento: string
-   - documentoCliente: string (CI/DNI del cliente)
-   - clienteNombre: string (Nombre del cliente)
-
-3. 'clientes': Base de datos de clientes externos.
-   Estructura:
-   - _id: string (CI o ID único del cliente)
-   - tenantId: string (ID del tenant/empresa)
-   - nombre: string
-   - apellido: string
-   - ci: string
-   - correo: string
-   - telefono: string
-   - direccion: string
-   - creadoEn: Date/ISODate
-
-4. 'departamentos': Departamentos de la organización.
-   Estructura:
-   - _id: string
-   - tenantId: string
-   - nombre: string
-   - codigo: string
-   - ubicacion: string
-   - presupuesto: number
-"""
-
-        system_prompt = f"""Eres un Ingeniero de Datos y experto en MongoDB de alta precisión.
-Tu tarea es traducir una consulta en lenguaje natural del usuario a una consulta agregada de MongoDB (Aggregation Pipeline).
-
-Contexto del esquema de la Base de Datos:
-{schemas_info}
-
-Reglas críticas de generación:
-1. Analiza el requerimiento del usuario y selecciona la colección principal más adecuada (ej: 'registros_actividad', 'tramites', 'clientes').
-2. Diseña un pipeline de agregación válido como un array de etapas MongoDB (ej: [{{"$match": ...}}, {{"$group": ...}}, {{"$sort": ...}}]).
-3. Usa operadores estándar de agregación de MongoDB ($match, $group, $sort, $limit, $project, $lookup, $unwind).
-4. No uses ninguna operación de escritura ($out, $merge, $write, $destroy).
-5. Responde estrictamente con un objeto JSON con este formato exacto:
-{{
-  "collection": "nombre_de_la_coleccion",
-  "pipeline": [
-    {{ "$match": ... }},
-    {{ "$group": ... }}
-  ]
-}}
-6. NO agregues explicaciones ni código markdown. Solo devuelve el objeto JSON válido.
-"""
-
-        user_content = f"Consulta: \"{req.query}\"\n"
-        if req.politicaId:
-            user_content += f"Filtrar por politicaId: \"{req.politicaId}\"\n"
-        if req.tenantId:
-            user_content += f"Filtrar por tenantId: \"{req.tenantId}\"\n"
-
-        messages = [{"role": "system", "content": system_prompt}]
-        if req.history:
-            for msg in req.history:
-                role = "assistant" if msg.role in ("assistant", "system") else "user"
-                messages.append({"role": role, "content": msg.content})
-        messages.append({"role": "user", "content": user_content})
-
-        response = groq_client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=messages,
-            temperature=0.0,
-            response_format={"type": "json_object"}
+        collection_name, pipeline = await _generate_validated_plan(
+            db, req.query, req.tenantId, req.politicaId, req.history
         )
-        
-        result_json = json.loads(response.choices[0].message.content)
-        collection_name = result_json.get("collection")
-        pipeline = result_json.get("pipeline", [])
-        
-        allowed_collections = ["tramites", "registros_actividad", "clientes", "departamentos", "usuarios", "audit_log", "politicas_negocio"]
-        if collection_name not in allowed_collections:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Colección no permitida: {collection_name}. Las permitidas son: {allowed_collections}"
-            )
-            
-        pipeline_str = json.dumps(pipeline).lower()
-        destructive_ops = ["$out", "$merge", "$write", "$eval", "$runcommand", "$accumulator", "$function"]
-        for op in destructive_ops:
-            if op in pipeline_str:
-                raise HTTPException(
-                    status_code=400, 
-                    detail=f"Operador no permitido detectado en la agregación: {op}"
-                )
-                
-        if req.tenantId:
-            tenant_match = {"tenantId": req.tenantId}
-            if req.politicaId and collection_name in ["tramites", "registros_actividad"]:
-                tenant_match["politicaId"] = req.politicaId
-                
-            has_match = False
-            for stage in pipeline:
-                if "$match" in stage:
-                    stage["$match"].update(tenant_match)
-                    has_match = True
-                    break
-            if not has_match:
-                pipeline.insert(0, {"$match": tenant_match})
-                
+
         coll = db[collection_name]
-        
+
         def execute_aggregation():
             return list(coll.aggregate(pipeline))
-            
+
         raw_results = await asyncio.to_thread(execute_aggregation)
-        
-        def json_serializable(data):
-            if isinstance(data, list):
-                return [json_serializable(item) for item in data]
-            elif isinstance(data, dict):
-                return {k: json_serializable(v) for k, v in data.items()}
-            elif hasattr(data, "isoformat"):
-                return data.isoformat()
-            elif hasattr(data, "__str__") and data.__class__.__name__ == "ObjectId":
-                return str(data)
-            else:
-                return data
-                
-        serialized_results = json_serializable(raw_results)
-        
+        serialized_results = _serialize_mongo_docs(raw_results)
+
         return {
             "collection": collection_name,
             "pipeline": pipeline,
             "results": serialized_results
         }
-        
+
     except HTTPException:
         raise
     except Exception as e:
@@ -520,126 +680,50 @@ Reglas críticas de generación:
         logging.exception("Error en nl-to-aggregation")
         raise HTTPException(status_code=500, detail=f"Error en el generador de reportes NLP: {str(e)}")
 
+
 @router.post("/export-report")
 async def export_report(req: ExportReportRequest):
     """
-    Ejecuta una consulta NLP y la exporta a PDF, Word o Excel.
+    Ejecuta una consulta NLP o descarga cruda parametrizada y la exporta a PDF, Word o Excel.
     """
-    if not groq_client:
-        raise HTTPException(status_code=400, detail="Groq no configurado.")
-        
     from database import get_db
     db = get_db()
     if db is None:
         raise HTTPException(status_code=500, detail="No se pudo conectar a la base de datos.")
-        
+
     try:
         collection_name = req.collection
         pipeline = req.pipeline
-        
+
         if not pipeline and req.query:
-            schemas_info = """
-Colecciones disponibles en MongoDB:
-
-1. 'registros_actividad': Registro histórico detallado.
-   - tramiteId: string
-   - estado: string ("HECHO", "EN_PROGRESO")
-
-2. 'tramites': Instancias de procesos de trámites.
-   - _id: string
-   - politicaId: string
-   - tenantId: string
-   - estado: string
-
-3. 'clientes': Base de datos de clientes.
-   - nombre: string
-   - correo: string
-
-4. 'departamentos': Departamentos.
-   - nombre: string
-   - presupuesto: number
-"""
-            system_prompt = f"""Eres un Ingeniero de Datos y experto en MongoDB.
-Tu tarea es traducir una consulta en lenguaje natural a un pipeline de agregación.
-{schemas_info}
-Responde estrictamente en JSON:
-{{
-  "collection": "nombre_de_la_coleccion",
-  "pipeline": [ ... ]
-}}
-"""
-            user_content = f"Consulta: \"{req.query}\"\n"
-            if req.politicaId:
-                user_content += f"Filtrar por politicaId: \"{req.politicaId}\"\n"
-            if req.tenantId:
-                user_content += f"Filtrar por tenantId: \"{req.tenantId}\"\n"
-
-            response = groq_client.chat.completions.create(
-                model=GROQ_MODEL,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_content},
-                ],
-                temperature=0.0,
-                response_format={"type": "json_object"}
+            if not groq_client:
+                raise HTTPException(status_code=400, detail="Proveedor LLM no configurado.")
+            collection_name, pipeline = await _generate_validated_plan(
+                db, req.query, req.tenantId, req.politicaId
             )
-            result_json = json.loads(response.choices[0].message.content)
-            collection_name = result_json.get("collection")
-            pipeline = result_json.get("pipeline", [])
 
         if not collection_name or not pipeline:
             raise HTTPException(status_code=400, detail="Colección o consulta inválida.")
 
-        allowed_collections = ["tramites", "registros_actividad", "clientes", "departamentos", "usuarios", "audit_log", "politicas_negocio"]
-        if collection_name not in allowed_collections:
-            raise HTTPException(status_code=400, detail="Colección no permitida.")
-            
-        pipeline_str = json.dumps(pipeline).lower()
-        destructive_ops = ["$out", "$merge", "$write", "$eval", "$runcommand", "$accumulator", "$function"]
-        for op in destructive_ops:
-            if op in pipeline_str:
-                raise HTTPException(status_code=400, detail="Operador no permitido detectado.")
-
-        if req.tenantId:
-            tenant_match = {"tenantId": req.tenantId}
-            if req.politicaId and collection_name in ["tramites", "registros_actividad"]:
-                tenant_match["politicaId"] = req.politicaId
-                
-            has_match = False
-            for stage in pipeline:
-                if "$match" in stage:
-                    stage["$match"].update(tenant_match)
-                    has_match = True
-                    break
-            if not has_match:
-                pipeline.insert(0, {"$match": tenant_match})
+        if req.collection and req.pipeline:
+            pipeline = _validate_and_scope_pipeline(
+                db, collection_name, pipeline, req.tenantId, req.politicaId
+            )
 
         coll = db[collection_name]
-        
+
         def execute_aggregation():
             return list(coll.aggregate(pipeline))
-            
+
         raw_results = await asyncio.to_thread(execute_aggregation)
-        
+
         if not raw_results:
             raise HTTPException(
-                status_code=400, 
+                status_code=400,
                 detail="No se encontraron registros de datos para los criterios seleccionados."
             )
 
-        def json_serializable(data):
-            if isinstance(data, list):
-                return [json_serializable(item) for item in data]
-            elif isinstance(data, dict):
-                return {k: json_serializable(v) for k, v in data.items()}
-            elif hasattr(data, "isoformat"):
-                return data.isoformat()
-            elif hasattr(data, "__str__") and data.__class__.__name__ == "ObjectId":
-                return str(data)
-            else:
-                return data
-                
-        serialized_results = json_serializable(raw_results)
+        serialized_results = _serialize_mongo_docs(raw_results)
 
         cleaned_results = []
         for row in serialized_results:

@@ -5,6 +5,7 @@ import com.bpm.inteligente.domain.RegistroActividad;
 import com.bpm.inteligente.domain.Transicion;
 import com.bpm.inteligente.domain.enums.EstadoRegistro;
 import com.bpm.inteligente.dto.AnalysisResultDTO;
+import com.bpm.inteligente.dto.FlowPulseMetricsDTO;
 import com.bpm.inteligente.dto.InsightsResultDTO;
 import com.bpm.inteligente.dto.PoliticaDTO;
 import com.bpm.inteligente.repository.RegistroActividadRepository;
@@ -29,9 +30,12 @@ import java.util.stream.Collectors;
  * Servicio de Análisis ML y Simulación de Procesos BPM.
  * 
  * ARQUITECTURA (Fase 1 — Desacoplamiento):
- * - analyze(PoliticaDTO)       → SE QUEDA EN JAVA (análisis estático de grafos, no requiere ML)
- * - analyzeRealData(politicaId) → SE DELEGA A PYTHON (análisis de datos históricos, futuro Scikit-learn)
- * - simulate(PoliticaDTO, n)    → SE QUEDA EN JAVA (simulación Monte Carlo, no requiere ML)
+ * - analyze(PoliticaDTO) → SE QUEDA EN JAVA (análisis estático de grafos, no
+ * requiere ML)
+ * - analyzeRealData(politicaId) → SE DELEGA A PYTHON (análisis de datos
+ * históricos, futuro Scikit-learn)
+ * - simulate(PoliticaDTO, n) → SE QUEDA EN JAVA (simulación Monte Carlo, no
+ * requiere ML)
  */
 @Slf4j
 @Service
@@ -49,12 +53,13 @@ public class MlAnalysisService {
     @Value("${ai.microservice.secret:dev_secret_local_only}")
     private String aiApiSecret;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private RestTemplate restTemplate = new RestTemplate();
 
     /**
      * Análisis basado en datos REALES de ejecución histórica.
      * DELEGADO AL MICROSERVICIO PYTHON (Fase 3).
-     * Ya no envía todos los registros, solo envía el politicaId para que Python lea de DB.
+     * Ya no envía todos los registros, solo envía el politicaId para que Python lea
+     * de DB.
      */
     public AnalysisResultDTO analyzeRealData(String politicaId) {
         try {
@@ -71,7 +76,8 @@ public class MlAnalysisService {
             payload.put("tenantId", TenantContext.getCurrentTenant());
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(payload, headers);
-            ResponseEntity<AnalysisResultDTO> response = restTemplate.postForEntity(url, entity, AnalysisResultDTO.class);
+            ResponseEntity<AnalysisResultDTO> response = restTemplate.postForEntity(url, entity,
+                    AnalysisResultDTO.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 log.info("Respuesta exitosa del análisis ML Python");
@@ -93,6 +99,7 @@ public class MlAnalysisService {
      */
     public InsightsResultDTO obtenerInsights(String politicaId) {
         try {
+            @SuppressWarnings("deprecation")
             UriComponentsBuilder builder = UriComponentsBuilder.fromHttpUrl(aiMicroserviceUrl + "/api/ai/insights");
             if (politicaId != null && !politicaId.isEmpty() && !politicaId.equals("null")) {
                 builder.queryParam("politicaId", politicaId);
@@ -101,7 +108,7 @@ public class MlAnalysisService {
             if (tid != null && !tid.isEmpty()) {
                 builder.queryParam("tenantId", tid);
             }
-            
+
             String url = builder.toUriString();
             log.info("Obteniendo Insights ML desde Python: {}", url);
 
@@ -110,25 +117,74 @@ public class MlAnalysisService {
             HttpEntity<Void> entity = new HttpEntity<>(headers);
 
             ResponseEntity<InsightsResultDTO> response = restTemplate.exchange(
-                url, 
-                org.springframework.http.HttpMethod.GET, 
-                entity, 
-                InsightsResultDTO.class
-            );
+                    url,
+                    org.springframework.http.HttpMethod.GET,
+                    entity,
+                    InsightsResultDTO.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 return response.getBody();
             }
-            
+
             throw new RuntimeException("Error del servidor Python: " + response.getStatusCode());
-            
+
         } catch (Exception e) {
             log.error("No se pudieron obtener insights: {}", e.getMessage());
             // Retorna un objeto vacío con mensaje de error
             return InsightsResultDTO.builder()
-                .politicaId(politicaId)
-                .insightsNaturales("Error al contactar el motor de ML: " + e.getMessage())
-                .build();
+                    .politicaId(politicaId)
+                    .insightsNaturales("Error al contactar el motor de ML: " + e.getMessage())
+                    .build();
+        }
+    }
+
+    /**
+     * Obtiene métricas ejecutivas reales del Dashboard Analítico desde el
+     * microservicio Python, propagando filtros y umbral SLA configurable.
+     */
+    public FlowPulseMetricsDTO obtenerFlowPulseMetrics(String politicaId, Double slaHorasMeta, String cluster) {
+        try {
+            @SuppressWarnings("deprecation")
+            UriComponentsBuilder builder = UriComponentsBuilder
+                    .fromHttpUrl(aiMicroserviceUrl + "/api/ai/flowpulse/summary");
+            if (politicaId != null && !politicaId.isEmpty() && !politicaId.equals("null")) {
+                builder.queryParam("politicaId", politicaId);
+            }
+            if (slaHorasMeta != null && slaHorasMeta > 0) {
+                builder.queryParam("slaHorasMeta", slaHorasMeta);
+            }
+            if (cluster != null && !cluster.isEmpty() && !cluster.equals("all")) {
+                builder.queryParam("cluster", cluster);
+            }
+            String tid = TenantContext.getCurrentTenant();
+            if (tid != null && !tid.isEmpty()) {
+                builder.queryParam("tenantId", tid);
+            }
+
+            String url = builder.toUriString();
+            log.info("Obteniendo métricas FlowPulse desde Python: {}", url);
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("X-API-Secret", aiApiSecret);
+            HttpEntity<Void> entity = new HttpEntity<>(headers);
+
+            ResponseEntity<FlowPulseMetricsDTO> response = restTemplate.exchange(
+                    url,
+                    org.springframework.http.HttpMethod.GET,
+                    entity,
+                    FlowPulseMetricsDTO.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return response.getBody();
+            }
+
+            throw new RuntimeException("Error del servidor Python: " + response.getStatusCode());
+
+        } catch (Exception e) {
+            log.error("No se pudieron obtener métricas FlowPulse: {}", e.getMessage());
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "No se pudieron calcular métricas reales desde el servicio analítico: " + e.getMessage());
         }
     }
 
@@ -150,7 +206,8 @@ public class MlAnalysisService {
         if (completados.isEmpty()) {
             findings.add(AnalysisResultDTO.Finding.builder()
                     .type("INFO").severity("INFO").nodeId("")
-                    .message("No hay suficientes datos históricos para análisis. Complete más tareas para obtener insights.")
+                    .message(
+                            "No hay suficientes datos históricos para análisis. Complete más tareas para obtener insights.")
                     .suggestion("Ejecute al menos 5 trámites completos para obtener estadísticas significativas.")
                     .build());
             return AnalysisResultDTO.builder().findings(findings).build();
@@ -160,7 +217,8 @@ public class MlAnalysisService {
         Map<String, List<Long>> tiemposPorActividad = new HashMap<>();
         for (RegistroActividad r : completados) {
             long duracionMinutos = Duration.between(r.getAsignadoEn(), r.getCompletadoEn()).toMinutes();
-            if (duracionMinutos < 0) duracionMinutos = 0;
+            if (duracionMinutos < 0)
+                duracionMinutos = 0;
             tiemposPorActividad.computeIfAbsent(r.getActividadId(), k -> new ArrayList<>()).add(duracionMinutos);
         }
 
@@ -169,20 +227,23 @@ public class MlAnalysisService {
                 .average().orElse(0);
 
         for (Map.Entry<String, List<Long>> entry : tiemposPorActividad.entrySet()) {
-            double promedio = entry.getValue().stream().mapToLong(Long::longValue).average().orElse(0);
+            double promedio = entry.getValue().stream().mapToLong(v -> v != null ? v : 0L).average().orElse(0);
             int count = entry.getValue().size();
 
             if (promedio > promedioGlobal * 2 && count >= 2) {
                 findings.add(AnalysisResultDTO.Finding.builder()
                         .type("BOTTLENECK_REAL").severity("CRITICAL").nodeId(entry.getKey())
-                        .message(String.format("Cuello de botella: Actividad '%s' toma %.0f min en promedio (%.0f min global, %d ejecuciones).",
+                        .message(String.format(
+                                "Cuello de botella: Actividad '%s' toma %.0f min en promedio (%.0f min global, %d ejecuciones).",
                                 entry.getKey(), promedio, promedioGlobal, count))
-                        .suggestion("Considere dividir esta tarea, asignar más personal, o automatizar pasos repetitivos.")
+                        .suggestion(
+                                "Considere dividir esta tarea, asignar más personal, o automatizar pasos repetitivos.")
                         .build());
             } else if (promedio > promedioGlobal * 1.5 && count >= 2) {
                 findings.add(AnalysisResultDTO.Finding.builder()
                         .type("SLOW_ACTIVITY").severity("WARNING").nodeId(entry.getKey())
-                        .message(String.format("Actividad '%s' más lenta que el promedio: %.0f min vs %.0f min global (%d ejecuciones).",
+                        .message(String.format(
+                                "Actividad '%s' más lenta que el promedio: %.0f min vs %.0f min global (%d ejecuciones).",
                                 entry.getKey(), promedio, promedioGlobal, count))
                         .suggestion("Revise si hay pasos innecesarios o formularios demasiado complejos.")
                         .build());
@@ -192,7 +253,9 @@ public class MlAnalysisService {
         if (findings.isEmpty()) {
             findings.add(AnalysisResultDTO.Finding.builder()
                     .type("OK").severity("INFO").nodeId("")
-                    .message(String.format("Proceso opera dentro de parámetros normales. Promedio: %.0f min/tarea (%d tareas).", promedioGlobal, completados.size()))
+                    .message(String.format(
+                            "Proceso opera dentro de parámetros normales. Promedio: %.0f min/tarea (%d tareas).",
+                            promedioGlobal, completados.size()))
                     .suggestion("Continúe monitoreando. Los datos mejorarán con más ejecuciones.")
                     .build());
         }
@@ -251,7 +314,8 @@ public class MlAnalysisService {
             if (outDegree.get(id) == 0 && !act.isEsFinal() && inDegree.get(id) > 0) {
                 findings.add(AnalysisResultDTO.Finding.builder()
                         .type("DEAD_END").severity("CRITICAL").nodeId(id)
-                        .message("El nodo '" + act.getNombre() + "' recibe flujo pero no tiene salidas ni está marcado como Fin.")
+                        .message("El nodo '" + act.getNombre()
+                                + "' recibe flujo pero no tiene salidas ni está marcado como Fin.")
                         .suggestion("Añade una conexión de salida o marca el nodo como Punto de Finalización.")
                         .build());
             }
@@ -284,8 +348,10 @@ public class MlAnalysisService {
             if (inDegree.get(id) >= 3 && !act.getTipo().name().equals("JOIN")) {
                 findings.add(AnalysisResultDTO.Finding.builder()
                         .type("BOTTLENECK").severity("WARNING").nodeId(id)
-                        .message("La actividad '" + act.getNombre() + "' recibe 3 o más flujos, lo que puede causar embotellamientos.")
-                        .suggestion("Considera dividir la tarea, delegar a otra calle o utilizar una compuerta de sincronización (Join).")
+                        .message("La actividad '" + act.getNombre()
+                                + "' recibe 3 o más flujos, lo que puede causar embotellamientos.")
+                        .suggestion(
+                                "Considera dividir la tarea, delegar a otra calle o utilizar una compuerta de sincronización (Join).")
                         .build());
             }
         });
@@ -294,8 +360,8 @@ public class MlAnalysisService {
         Set<String> visited = new HashSet<>();
         Set<String> recursionStack = new HashSet<>();
         List<String> startNodes = nodeMap.values().stream()
-                .filter(Actividad::isEsInicial)
-                .map(Actividad::getId)
+                .filter(a -> a != null && a.isEsInicial())
+                .map(a -> a.getId())
                 .collect(Collectors.toList());
 
         for (String startNode : startNodes) {
@@ -303,7 +369,8 @@ public class MlAnalysisService {
                 findings.add(AnalysisResultDTO.Finding.builder()
                         .type("INFINITE_LOOP").severity("CRITICAL").nodeId(startNode)
                         .message("Se detectó un posible bucle infinito o ciclo sin condición de salida clara.")
-                        .suggestion("Revisa las compuertas de decisión en este camino para asegurar que haya una ruta hacia un fin.")
+                        .suggestion(
+                                "Revisa las compuertas de decisión en este camino para asegurar que haya una ruta hacia un fin.")
                         .build());
                 break;
             }
@@ -313,15 +380,18 @@ public class MlAnalysisService {
     }
 
     private boolean hasCycleAndDeadlock(String current, Map<String, List<String>> adjList,
-                                        Set<String> visited, Set<String> recursionStack, Map<String, Actividad> nodeMap) {
-        if (recursionStack.contains(current)) return true;
-        if (visited.contains(current)) return false;
+            Set<String> visited, Set<String> recursionStack, Map<String, Actividad> nodeMap) {
+        if (recursionStack.contains(current))
+            return true;
+        if (visited.contains(current))
+            return false;
 
         visited.add(current);
         recursionStack.add(current);
 
         for (String neighbor : adjList.get(current)) {
-            if (hasCycleAndDeadlock(neighbor, adjList, visited, recursionStack, nodeMap)) return true;
+            if (hasCycleAndDeadlock(neighbor, adjList, visited, recursionStack, nodeMap))
+                return true;
         }
 
         recursionStack.remove(current);
@@ -345,8 +415,8 @@ public class MlAnalysisService {
         }
 
         List<String> startNodes = nodeMap.values().stream()
-                .filter(Actividad::isEsInicial)
-                .map(Actividad::getId)
+                .filter(a -> a != null && a.isEsInicial())
+                .map(a -> a.getId())
                 .collect(Collectors.toList());
 
         if (startNodes.isEmpty()) {
@@ -373,14 +443,16 @@ public class MlAnalysisService {
                     instanceTime += 1;
                 }
 
-                if (a.isEsFinal() || adjList.get(curr).isEmpty()) break;
+                if (a.isEsFinal() || adjList.get(curr).isEmpty())
+                    break;
 
                 List<String> neighbors = adjList.get(curr);
                 curr = neighbors.get(rand.nextInt(neighbors.size()));
                 stepCount++;
             }
 
-            if (stepCount >= 1000) blocked++;
+            if (stepCount >= 1000)
+                blocked++;
             totalTimeSum += instanceTime;
         }
 

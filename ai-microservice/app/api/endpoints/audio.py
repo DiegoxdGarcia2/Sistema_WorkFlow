@@ -1,11 +1,36 @@
 import json
+import httpx
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
 from typing import Optional
-from app.core.config import groq_client, GROQ_MODEL, el_client, ELEVENLABS_VOICE_ID
+from app.core.config import (
+    ELEVENLABS_API_KEY,
+    ELEVENLABS_VOICE_ID,
+    GROQ_MODEL,
+    el_client,
+    groq_client,
+    raw_groq_client,
+    transcribe_audio_elevenlabs,
+)
 from app.schemas import VoiceRouterResponse
 
 router = APIRouter()
+
+
+def _transcribe_audio(file_name: str, file_content: bytes, prompt: str, language: str = "es") -> str:
+    """Transcribe audio con ElevenLabs STT (scribe_v1) o Groq Whisper si está configurado."""
+    if ELEVENLABS_API_KEY:
+        return transcribe_audio_elevenlabs(file_name, file_content, language=language)
+    if raw_groq_client is not None:
+        return raw_groq_client.audio.transcriptions.create(
+            file=(file_name, file_content),
+            model="whisper-large-v3",
+            prompt=prompt,
+            response_format="text",
+            language=language,
+            temperature=0.0,
+        )
+    raise RuntimeError("No hay proveedor STT configurado (ELEVENLABS_API_KEY o GROQ_API_KEY).")
 
 @router.get("/tts")
 async def text_to_speech(text: str, voice_id: Optional[str] = None):
@@ -15,19 +40,18 @@ async def text_to_speech(text: str, voice_id: Optional[str] = None):
     """
     final_voice_id = voice_id or ELEVENLABS_VOICE_ID
     
-    if el_client:
+    if ELEVENLABS_API_KEY and ELEVENLABS_API_KEY != "your_key_here":
         try:
-            # ElevenLabs con streaming activado
-            audio_iter = el_client.generate(
-                text=text,
-                voice=final_voice_id,
-                model="eleven_multilingual_v2",
-                stream=True
+            resp = httpx.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{final_voice_id}",
+                headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
+                json={"text": text, "model_id": "eleven_multilingual_v2"},
+                timeout=30.0,
             )
-            def el_generator():
-                for chunk in audio_iter:
-                    yield chunk
-            return StreamingResponse(el_generator(), media_type="audio/mpeg")
+            if resp.status_code == 200 and resp.content:
+                return StreamingResponse(iter([resp.content]), media_type="audio/mpeg")
+            import logging
+            logging.error("Error en TTS ElevenLabs HTTP %s: %s", resp.status_code, resp.text[:200])
         except Exception as e:
             import logging
             logging.error("Error en TTS ElevenLabs (fallback a edge-tts): %s", str(e))
@@ -53,21 +77,20 @@ async def text_to_speech(text: str, voice_id: Optional[str] = None):
 @router.post("/stt")
 async def speech_to_text(file: UploadFile = File(...)):
     """
-    Recibe un archivo de audio (ej. webm) y lo transcribe usando Whisper de Groq.
+    Recibe un archivo de audio (ej. webm) y lo transcribe usando ElevenLabs STT o Groq Whisper.
     """
-    if not groq_client:
-        raise HTTPException(status_code=400, detail="Groq no configurado.")
-    
+    if not ELEVENLABS_API_KEY and not raw_groq_client:
+        raise HTTPException(status_code=400, detail="Proveedor STT no configurado.")
+
     try:
         file_name = file.filename or "audio.webm"
         file_content = await file.read()
-        
-        transcription = groq_client.audio.transcriptions.create(
-            file=(file_name, file_content),
-            model="whisper-large-v3",
+
+        transcription = _transcribe_audio(
+            file_name=file_name,
+            file_content=file_content,
             prompt="Transcribe el siguiente audio en español.",
-            response_format="text",
-            language="es"
+            language="es",
         )
         return {"text": transcription}
     except Exception as e:
@@ -88,13 +111,12 @@ async def mobile_voice_router(file: UploadFile = File(...)):
     try:
         file_name = file.filename or "voice_query.m4a"
         file_content = await file.read()
-        
-        transcription = groq_client.audio.transcriptions.create(
-            file=(file_name, file_content),
-            model="whisper-large-v3",
+
+        transcription = _transcribe_audio(
+            file_name=file_name,
+            file_content=file_content,
             prompt="Transcribe el siguiente audio de un cliente de la cooperativa en español latino.",
-            response_format="text",
-            language="es"
+            language="es",
         )
         
         catalogo_politicas = [
@@ -157,17 +179,15 @@ async def voice_fill_form(
         transcription = ""
         try:
             if file_content and len(file_content) > 0:
-                transcription = groq_client.audio.transcriptions.create(
-                    file=(file_name, file_content),
-                    model="whisper-large-v3",
+                transcription = _transcribe_audio(
+                    file_name=file_name,
+                    file_content=file_content,
                     prompt="Transcribe el siguiente audio en español donde un usuario describe datos de un formulario de inspección o trámite.",
-                    response_format="text",
                     language="es",
-                    temperature=0.0
                 )
         except Exception as whisper_err:
             import logging
-            logging.warning("Fallo en la transcripción de Groq Whisper: %s. Intentando usar transcripción local.", str(whisper_err))
+            logging.warning("Fallo en la transcripción STT: %s. Intentando usar transcripción local.", str(whisper_err))
             if not local_transcription or not local_transcription.strip():
                 raise whisper_err
         

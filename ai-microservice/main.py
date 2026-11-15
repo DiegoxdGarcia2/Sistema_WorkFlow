@@ -10,7 +10,13 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from app.core.config import API_SECRET, GROQ_API_KEY, GROQ_MODEL
+from app.core.config import (
+    API_SECRET,
+    ACTIVE_PROVIDER,
+    ELEVENLABS_API_KEY,
+    GROQ_MODEL,
+    groq_client,
+)
 import app.core.config as config
 
 # Importar routers modulares
@@ -74,7 +80,10 @@ async def health_check():
         "service": "BPM Inteligente — AI Microservice",
         "status": "running",
         "version": "3.0.0",
-        "groq_configured": bool(GROQ_API_KEY),
+        "provider": ACTIVE_PROVIDER,
+        "groq_configured": bool(groq_client),
+        "llm_configured": bool(groq_client),
+        "elevenlabs_configured": bool(ELEVENLABS_API_KEY),
         "model": GROQ_MODEL,
     }
 

@@ -9,11 +9,12 @@ import { AuthService } from '../../services/auth.service';
 import { AiAssistantService } from '../../services/ai-assistant.service';
 import { PoliticaService } from '../../services/politica.service';
 import { PoliticaDTO } from '../../models/bpm.models';
+import { FlowpulseDashboardComponent } from './flowpulse-dashboard.component';
 
 @Component({
   selector: 'app-nlp-analytics-dashboard',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgxEchartsDirective],
+  imports: [CommonModule, FormsModule, NgxEchartsDirective, FlowpulseDashboardComponent],
   template: `
     <div class="min-h-screen bg-slate-950 text-slate-100 pb-32 selection:bg-indigo-500/30">
       
@@ -28,28 +29,65 @@ import { PoliticaDTO } from '../../models/bpm.models';
         <!-- HEADER -->
         <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800/50 pb-6">
           <div>
-            <h1 class="text-3xl font-black tracking-tight bg-gradient-to-r slate-100">
-              Reportes AI & Analítica NLP
+            <h1 class="text-3xl font-black tracking-tight text-slate-100">
+              {{ activeTab() === 'flowpulse' ? 'Dashboard Analítico' : 'Reportes AI & Analítica NLP' }}
             </h1>
             <p class="text-xs font-bold uppercase tracking-widest text-slate-500 mt-2">
-              Motor de Generación de Agregaciones MongoDB en Tiempo Real
+              {{ activeTab() === 'flowpulse' ? 'Panel Ejecutivo de Rendimiento, Tiempos de Ciclo y Gestión de SLA' : 'Motor de Generación de Agregaciones MongoDB en Tiempo Real' }}
             </p>
           </div>
           <div class="flex items-center gap-3">
-            <button (click)="toggleChatPanel()"
-                    class="px-4 py-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-black uppercase tracking-widest transition-all">
-               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="inline mr-1"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> {{ showChatPanel() ? 'Ocultar Chat' : 'Chat Analista IA' }}
-            </button>
+            @if (activeTab() === 'nlp') {
+              <button (click)="toggleChatPanel()"
+                      class="px-4 py-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-black uppercase tracking-widest transition-all">
+                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="inline mr-1"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> {{ showChatPanel() ? 'Ocultar Chat' : 'Chat Analista IA' }}
+              </button>
+            }
             <div class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-bold">
               <span class="w-2 h-2 rounded-full animate-pulse"
                     [class.bg-emerald-400]="isAiServiceOnline()"
                     [class.bg-red-500]="!isAiServiceOnline()"></span>
-              Llama-3 & Groq Activo
+              NVIDIA NIM &amp; ElevenLabs Activo
             </div>
           </div>
         </div>
 
-        <div class="grid grid-cols-12 gap-8 items-start">
+        <!-- TABS SELECTOR (Dashboard Analítico vs NLP) -->
+        <div class="flex flex-wrap items-center gap-3">
+          <button 
+            type="button"
+            (click)="activeTab.set('flowpulse')"
+            [class]="activeTab() === 'flowpulse' ? 'bg-blue-600 text-white font-bold shadow-lg shadow-blue-600/30 border-blue-500 ring-2 ring-blue-400/20' : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
+            class="flex items-center gap-3 px-5 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
+            <span class="material-symbols-outlined text-xl text-blue-300">speed</span>
+            <div class="text-left">
+              <div class="font-bold tracking-wide">Dashboard Analítico</div>
+              <div class="text-[10px] opacity-80 font-medium">Rendimiento Operativo y Tiempos de Ciclo</div>
+            </div>
+            <span class="ml-2 px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/30 text-[9px] font-bold uppercase tracking-wider">Activo</span>
+          </button>
+
+          <button 
+            type="button"
+            (click)="activeTab.set('nlp')"
+            [class]="activeTab() === 'nlp' ? 'bg-indigo-600 text-white font-bold shadow-lg shadow-indigo-600/30 border-indigo-500 ring-2 ring-indigo-400/20' : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
+            class="flex items-center gap-3 px-5 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
+            <span class="material-symbols-outlined text-xl text-indigo-300">psychology</span>
+            <div class="text-left">
+              <div class="font-bold tracking-wide">Consultas NLP & Chat IA</div>
+              <div class="text-[10px] opacity-80 font-medium">Agregaciones MongoDB en Lenguaje Natural</div>
+            </div>
+          </button>
+        </div>
+
+        <!-- TAB CONTENT: FLOWPULSE -->
+        @if (activeTab() === 'flowpulse') {
+          <app-flowpulse-dashboard></app-flowpulse-dashboard>
+        }
+
+        <!-- TAB CONTENT: NLP ANALYTICS -->
+        @if (activeTab() === 'nlp') {
+          <div class="grid grid-cols-12 gap-8 items-start">
           
           <!-- LEFT PANEL (existing dashboard view) -->
           <div [class]="showChatPanel() ? 'col-span-8 space-y-10' : 'col-span-12 space-y-10'">
@@ -139,23 +177,35 @@ import { PoliticaDTO } from '../../models/bpm.models';
                   <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest">1. Datos (Colección)</label>
                   <select 
                     [(ngModel)]="selectedCollection"
+                    (ngModelChange)="onCollectionChange()"
                     class="w-full bg-slate-800 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 outline-none"
                   >
                     <option value="tramites">Trámites (tramites)</option>
                     <option value="registros_actividad">Actividades (registros_actividad)</option>
                     <option value="clientes">Clientes (clientes)</option>
                     <option value="departamentos">Departamentos (departamentos)</option>
+                    <option value="cargos">Cargos y Salarios (cargos)</option>
+                    <option value="usuarios">Usuarios (usuarios)</option>
+                    <option value="politicas_negocio">Procesos / Políticas (politicas_negocio)</option>
+                    <option value="audit_log">Auditoría (audit_log)</option>
                   </select>
                 </div>
 
                 <!-- 2. Filtro por Política -->
                 <div class="space-y-1.5">
-                  <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest">2. Filtrar por Proceso</label>
+                  <label class="block text-[9px] font-black text-slate-500 uppercase tracking-widest">
+                    2. Filtrar por Proceso
+                    @if (!supportsPoliticaFilter()) {
+                      <span class="text-slate-600 normal-case font-medium">(No aplica)</span>
+                    }
+                  </label>
                   <select 
                     [(ngModel)]="selectedPoliticaId"
-                    class="w-full bg-slate-800 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 outline-none"
+                    [disabled]="!supportsPoliticaFilter()"
+                    [class.opacity-50]="!supportsPoliticaFilter()"
+                    class="w-full bg-slate-800 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 outline-none disabled:cursor-not-allowed"
                   >
-                    <option value="">Todas las Políticas</option>
+                    <option value="">{{ supportsPoliticaFilter() ? 'Todas las Políticas' : 'No aplica a esta colección' }}</option>
                     @for (p of politicasList(); track p.id) {
                       <option [value]="p.id">{{ p.nombre }}</option>
                     }
@@ -171,10 +221,13 @@ import { PoliticaDTO } from '../../models/bpm.models';
                       class="w-full bg-slate-800 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:border-indigo-500 outline-none"
                     >
                       <option value="">(Sin orden específico)</option>
-                      <option value="iniciadoEn">Fecha de Inicio (iniciadoEn)</option>
-                      <option value="estado">Estado</option>
-                      @for (key of availableKeys(); track key) {
-                        <option [value]="key">{{ key }}</option>
+                      @for (opt of sortFieldOptions(); track opt.value) {
+                        <option [value]="opt.value">{{ opt.label }}</option>
+                      }
+                      @if (collection() === selectedCollection) {
+                        @for (key of availableKeys(); track key) {
+                          <option [value]="key">{{ key }}</option>
+                        }
                       }
                     </select>
                     <select 
@@ -540,6 +593,7 @@ import { PoliticaDTO } from '../../models/bpm.models';
           }
 
         </div>
+        }
 
       </main>
 
@@ -561,6 +615,13 @@ import { PoliticaDTO } from '../../models/bpm.models';
     .custom-scrollbar::-webkit-scrollbar-thumb:hover {
       background: rgba(99, 102, 241, 0.4);
     }
+    @media print {
+      table, th, td, pre {
+        color: #0f172a !important;
+        background: #ffffff !important;
+        border-color: #cbd5e1 !important;
+      }
+    }
   `]
 })
 export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
@@ -570,6 +631,8 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
   private authService = inject(AuthService);
   private aiAssistant = inject(AiAssistantService);
   private politicaService = inject(PoliticaService);
+
+  activeTab = signal<'flowpulse' | 'nlp'>('flowpulse');
 
   searchQuery = '';
   loading = signal(false);
@@ -679,11 +742,72 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
 
   sugerencias = [
     'Cantidad de trámites por estado',
-    'Ejecuciones de actividades por departamento',
-    'Promedio de duración de trámites por estado',
-    'Clientes agrupados por correo electrónico',
-    'Listado de departamentos con presupuesto anual'
+    'Ejecuciones y horas promedio de actividades por departamento',
+    'Duración promedio en horas de trámites completados por proceso',
+    'Presupuesto anual asignado por departamento',
+    'Actividades ejecutadas por funcionario'
   ];
+
+  supportsPoliticaFilter(): boolean {
+    return this.selectedCollection === 'tramites' || this.selectedCollection === 'registros_actividad';
+  }
+
+  sortFieldOptions(): { value: string; label: string }[] {
+    const map: Record<string, { value: string; label: string }[]> = {
+      tramites: [
+        { value: 'iniciadoEn', label: 'Fecha de Inicio (iniciadoEn)' },
+        { value: 'finalizadoEn', label: 'Fecha Fin (finalizadoEn)' },
+        { value: 'estado', label: 'Estado' },
+        { value: 'codigoSeguimiento', label: 'Código de Seguimiento' },
+      ],
+      registros_actividad: [
+        { value: 'asignadoEn', label: 'Fecha Asignación (asignadoEn)' },
+        { value: 'completadoEn', label: 'Fecha Completado (completadoEn)' },
+        { value: 'estado', label: 'Estado' },
+        { value: 'actividadNombre', label: 'Nombre de Actividad' },
+      ],
+      clientes: [
+        { value: 'creadoEn', label: 'Fecha Registro (creadoEn)' },
+        { value: 'nombre', label: 'Nombre' },
+        { value: 'apellido', label: 'Apellido' },
+        { value: 'correo', label: 'Correo Electrónico' },
+      ],
+      departamentos: [
+        { value: 'nombre', label: 'Nombre' },
+        { value: 'presupuesto', label: 'Presupuesto Anual' },
+        { value: 'codigo', label: 'Código' },
+      ],
+      cargos: [
+        { value: 'nombre', label: 'Nombre del Cargo' },
+        { value: 'salarioBase', label: 'Salario Base' },
+        { value: 'nivel', label: 'Nivel' },
+      ],
+      usuarios: [
+        { value: 'creadoEn', label: 'Fecha Creación (creadoEn)' },
+        { value: 'nombre', label: 'Nombre' },
+        { value: 'rol', label: 'Rol' },
+        { value: 'email', label: 'Email' },
+      ],
+      politicas_negocio: [
+        { value: 'actualizadoEn', label: 'Última Actualización' },
+        { value: 'nombre', label: 'Nombre del Proceso' },
+        { value: 'version', label: 'Versión' },
+      ],
+      audit_log: [
+        { value: 'timestamp', label: 'Fecha Evento (timestamp)' },
+        { value: 'accion', label: 'Acción' },
+        { value: 'entidad', label: 'Entidad' },
+      ],
+    };
+    return map[this.selectedCollection] || [];
+  }
+
+  onCollectionChange(): void {
+    this.orderByField = '';
+    if (!this.supportsPoliticaFilter()) {
+      this.selectedPoliticaId = '';
+    }
+  }
 
   ngOnInit() {
     setTimeout(() => {
@@ -778,35 +902,33 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const first = results[0];
-    const keys = Object.keys(first);
+    const keys = Array.from(new Set(results.flatMap(r => Object.keys(r || {}))));
     this.availableKeys.set(keys);
 
-    // Encontrar la clave categórica (Labels) y la métrica (Values)
+    const isNumericColumn = (k: string) =>
+      results.some(r => typeof r?.[k] === 'number' && !Number.isNaN(r[k]));
+
     let labelK = '';
     let valueK = '';
 
-    // Buscar _id primero para la categoría
-    if (keys.includes('_id')) {
-      labelK = '_id';
-    }
-
-    // Buscar un campo numérico para la métrica
+    // Buscar un campo numérico escaneando todas las filas (evita fallar si la fila 0 trae null)
     for (const key of keys) {
       if (key === '_id') continue;
-      const val = first[key];
-      if (typeof val === 'number') {
+      if (isNumericColumn(key)) {
         valueK = key;
         break;
       }
     }
 
-    // Fallbacks si no se autodetectó
-    if (!labelK) {
-      labelK = keys.find(k => k !== valueK) || keys[0];
+    // Buscar categoría no numérica primero (_id o string)
+    if (keys.includes('_id') && !isNumericColumn('_id')) {
+      labelK = '_id';
+    } else {
+      labelK = keys.find(k => k !== valueK && !isNumericColumn(k)) || keys.find(k => k !== valueK) || keys[0];
     }
+
     if (!valueK) {
-      valueK = keys.find(k => k !== labelK && typeof first[k] === 'number') || keys.find(k => k !== labelK) || keys[0];
+      valueK = keys.find(k => k !== labelK && isNumericColumn(k)) || keys.find(k => k !== labelK) || keys[0];
     }
 
     this.selectedLabelKey.set(labelK);
@@ -1053,14 +1175,25 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
     this.error.set(null);
 
     const tenantId = this.authService.usuario()?.tenantId || undefined;
+    const useExistingNlpPipeline = fromGraphicPanel && this.hasSearched() && this.pipeline().length > 0;
+    const targetCollection = useExistingNlpPipeline
+      ? (this.collection() || this.selectedCollection)
+      : this.selectedCollection;
+    const effectivePoliticaId =
+      targetCollection === 'tramites' || targetCollection === 'registros_actividad'
+        ? (this.selectedPoliticaId || undefined)
+        : undefined;
+
     let pipeline = undefined;
 
-    if (fromGraphicPanel && this.hasSearched() && this.pipeline().length > 0) {
+    if (useExistingNlpPipeline) {
       pipeline = this.pipeline();
     } else {
       const matchStage: any = {};
       if (tenantId) matchStage.tenantId = tenantId;
-      if (this.selectedPoliticaId) matchStage.politicaId = this.selectedPoliticaId;
+      if (effectivePoliticaId && targetCollection === 'tramites') {
+        matchStage.politicaId = effectivePoliticaId;
+      }
 
       const stages: any[] = [{ $match: matchStage }];
 
@@ -1088,10 +1221,10 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
 
     const payload = {
       query: (fromGraphicPanel && queryStr) ? queryStr : undefined,
-      collection: this.collection() || this.selectedCollection,
+      collection: targetCollection,
       pipeline: pipeline,
       tenantId: tenantId,
-      politicaId: this.selectedPoliticaId || undefined,
+      politicaId: effectivePoliticaId,
       format: this.exportFormat,
       chartImage: chartImage
     };

@@ -33,6 +33,16 @@ public class MlAnalysisController {
         return ResponseEntity.ok(result);
     }
 
+    @GetMapping("/flowpulse-metrics")
+    public ResponseEntity<com.bpm.inteligente.dto.FlowPulseMetricsDTO> getFlowPulseMetrics(
+            @RequestParam(required = false) String politicaId,
+            @RequestParam(required = false) Double slaHorasMeta,
+            @RequestParam(required = false) String cluster) {
+        com.bpm.inteligente.dto.FlowPulseMetricsDTO result =
+                mlAnalysisService.obtenerFlowPulseMetrics(politicaId, slaHorasMeta, cluster);
+        return ResponseEntity.ok(result);
+    }
+
     @PostMapping("/simulate")
     public ResponseEntity<AnalysisResultDTO.SimulationResult> simulate(@RequestBody SimulationRequest request) {
         AnalysisResultDTO.SimulationResult result = mlAnalysisService.simulate(request.getPolitica(), request.getInstances());
