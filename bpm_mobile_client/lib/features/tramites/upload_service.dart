@@ -1,5 +1,5 @@
-import 'dart:io';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:bpm_mobile_client/core/network/app_config.dart';
 import 'package:bpm_mobile_client/core/network/network_provider.dart';
@@ -9,16 +9,32 @@ class UploadService {
 
   UploadService(this._dio);
 
+  Future<MultipartFile> _buildMultipartFile({
+    required String fileName,
+    Uint8List? bytes,
+    String? filePath,
+  }) async {
+    if (bytes != null) {
+      return MultipartFile.fromBytes(bytes, filename: fileName);
+    }
+    if (!kIsWeb && filePath != null && filePath.isNotEmpty) {
+      return MultipartFile.fromFile(filePath, filename: fileName);
+    }
+    throw ArgumentError('Se requiere bytes o filePath válido para subir $fileName');
+  }
+
   Future<Map<String, dynamic>> uploadCliente({
     required String tramiteId,
-    required File file,
+    required String fileName,
+    Uint8List? bytes,
+    String? filePath,
     Function(int sent, int total)? onProgress,
   }) async {
-    final fileName = file.path.split(Platform.pathSeparator).last;
     final formData = FormData.fromMap({
-      'file': await MultipartFile.fromFile(
-        file.path,
-        filename: fileName,
+      'file': await _buildMultipartFile(
+        fileName: fileName,
+        bytes: bytes,
+        filePath: filePath,
       ),
       'tramiteId': tramiteId,
     });
@@ -55,18 +71,23 @@ class UploadService {
 
   /// Verifica semánticamente un documento o fotografía con Visión IA (IDP) en FastAPI.
   Future<Map<String, dynamic>?> verifyDocumentWithVisionAi({
-    required File file,
+    required String fileName,
+    Uint8List? bytes,
+    String? filePath,
     required String requisitoEsperado,
   }) async {
     try {
-      final fileName = file.path.split(Platform.pathSeparator).last;
       final formData = FormData.fromMap({
-        'file': await MultipartFile.fromFile(file.path, filename: fileName),
+        'file': await _buildMultipartFile(
+          fileName: fileName,
+          bytes: bytes,
+          filePath: filePath,
+        ),
         'requisitos_esperados': requisitoEsperado,
       });
       final aiDio = Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 6),
-        receiveTimeout: const Duration(seconds: 15),
+        connectTimeout: const Duration(seconds: 25),
+        receiveTimeout: const Duration(seconds: 45),
       ));
       final resp = await aiDio.post(
         '${AppConfig.aiServiceUrl}/vision/verify-document',

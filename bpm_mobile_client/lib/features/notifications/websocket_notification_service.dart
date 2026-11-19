@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:stomp_dart_client/stomp_dart_client.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -11,6 +11,7 @@ import '../../core/navigation/navigation_service.dart';
 import '../sync/sync_worker.dart';
 import '../tramites/tramite_tracking_screen.dart';
 import '../tramites/prerequisitos_screen.dart';
+import 'native_push_service.dart';
 import 'notification_overlay_service.dart';
 
 class NotificationItem {
@@ -184,94 +185,136 @@ class WebsocketNotificationService {
       final String type = data['type'] ?? 'TRAMITE_ACTUALIZADO';
       final payload = data['payload'] as Map<String, dynamic>? ?? {};
       final String message = payload['mensaje'] ?? 'Tu trámite ha cambiado de estado.';
+      final String targetTramiteId = (payload['tramiteId'] ?? '').toString();
+      final String customTitle = (payload['titulo'] ?? '').toString().trim();
 
       String title;
-      switch (type.toUpperCase()) {
-        case 'TRAMITE_INICIADO':
-          title = 'Nuevo Trámite Iniciado';
-          break;
-        case 'TRAMITE_EN_PROGRESO':
-          title = 'Trámite en Progreso';
-          break;
-        case 'TRAMITE_PASO_ACTUALIZADO':
-          title = 'Trámite Avanzado';
-          break;
-        case 'TRAMITE_COMPLETADO':
-          title = '¡Trámite Completado!';
-          break;
-        case 'TRAMITE_CANCELADO':
-          title = 'Trámite Cancelado';
-          break;
-        case 'PREREQUISITOS_REQUERIDOS':
-          title = 'Documentos Requeridos';
-          break;
-        case 'DOCUMENTO_REQUERIDO_PASO':
-          title = 'Se Requiere un Documento';
-          break;
-        default:
-          title = 'Actualización de Trámite';
+      if (customTitle.isNotEmpty) {
+        title = customTitle;
+      } else {
+        switch (type.toUpperCase()) {
+          case 'TRAMITE_INICIADO':
+            title = 'Nuevo Trámite Iniciado';
+            break;
+          case 'TRAMITE_EN_PROGRESO':
+            title = 'Trámite en Progreso';
+            break;
+          case 'TRAMITE_PASO_ACTUALIZADO':
+            title = 'Trámite Avanzado';
+            break;
+          case 'TRAMITE_COMPLETADO':
+            title = '¡Trámite Completado!';
+            break;
+          case 'TRAMITE_CANCELADO':
+            title = 'Trámite Cancelado';
+            break;
+          case 'PREREQUISITOS_REQUERIDOS':
+            title = 'Documentos Requeridos';
+            break;
+          case 'DOCUMENTO_REQUERIDO_PASO':
+            title = 'Se Requiere un Documento';
+            break;
+          default:
+            title = 'Actualización de Trámite';
+        }
       }
 
       // Guardar la notificación en el estado local de Riverpod
       final notificationItem = NotificationItem(
-        id: payload['tramiteId'] ?? DateTime.now().millisecondsSinceEpoch.toString(),
+        id: targetTramiteId.isNotEmpty
+            ? targetTramiteId
+            : DateTime.now().millisecondsSinceEpoch.toString(),
         title: title,
         message: message,
         type: type,
         timestamp: DateTime.now(),
         isRead: false,
       );
-      _ref.read(notificationListProvider.notifier).addNotification(notificationItem);
 
-      // Mostrar el banner usando el navigatorKey global
-      NotificationOverlayService.showNotification(
-        title: title,
-        message: message,
-        type: type,
-        onTap: () {
-          try {
-            // Mark as read immediately when tapped from banner
-            _ref.read(notificationListProvider.notifier).markAsRead(notificationItem.id);
+      void onNotificationTap() {
+        try {
+          _ref.read(notificationListProvider.notifier).markAsRead(notificationItem.id);
 
-            final box = Hive.box<TramiteModel>('tramites_box');
-            final targetTramiteId = payload['tramiteId'];
-            final tramite = box.values.firstWhere(
-              (t) => t.codigoSeguimiento == targetTramiteId || t.offlineId == targetTramiteId || t.id == targetTramiteId,
-              orElse: () => TramiteModel(
-                id: targetTramiteId ?? '',
-                politicaId: 'Instalación de Medidor Eléctrico',
-                tenantId: '',
-                clienteId: '',
-                documentoCliente: '',
-                clienteNombre: '',
-                offlineId: '',
-                usuarioId: '',
-                estado: 'EN_PROGRESO',
-                syncStatus: 'SYNCED',
+          final box = Hive.box<TramiteModel>('tramites_box');
+          final tramite = box.values.firstWhere(
+            (t) =>
+                t.codigoSeguimiento == targetTramiteId ||
+                t.offlineId == targetTramiteId ||
+                t.id == targetTramiteId,
+            orElse: () => TramiteModel(
+              id: targetTramiteId,
+              politicaId: 'Instalación de Medidor Eléctrico',
+              tenantId: '',
+              clienteId: '',
+              documentoCliente: '',
+              clienteNombre: '',
+              offlineId: '',
+              usuarioId: '',
+              estado: 'EN_PROGRESO',
+              syncStatus: 'SYNCED',
+            ),
+          );
+
+          if (type.toUpperCase() == 'PREREQUISITOS_REQUERIDOS' ||
+              type.toUpperCase() == 'DOCUMENTO_REQUERIDO_PASO') {
+            navigatorKey.currentState?.push(
+              MaterialPageRoute(
+                builder: (context) => PrerequisitosScreen(
+                  tramiteId: targetTramiteId.isNotEmpty ? targetTramiteId : (tramite.id ?? ''),
+                  tramiteCodigo: tramite.codigoSeguimiento,
+                ),
               ),
             );
-
-            if (type.toUpperCase() == 'PREREQUISITOS_REQUERIDOS' || type.toUpperCase() == 'DOCUMENTO_REQUERIDO_PASO') {
-              navigatorKey.currentState?.push(
-                MaterialPageRoute(
-                  builder: (context) => PrerequisitosScreen(
-                    tramiteId: targetTramiteId ?? tramite.id ?? '',
-                    tramiteCodigo: tramite.codigoSeguimiento,
-                  ),
-                ),
-              );
-            } else {
-              navigatorKey.currentState?.push(
-                MaterialPageRoute(
-                  builder: (context) => TramiteTrackingScreen(tramite: tramite),
-                ),
-              );
-            }
-          } catch (e) {
-            debugPrint('[WS-Notification] Error al navegar al tramite desde notificacion: $e');
+          } else {
+            navigatorKey.currentState?.push(
+              MaterialPageRoute(
+                builder: (context) => TramiteTrackingScreen(tramite: tramite),
+              ),
+            );
           }
-        },
-      );
+        } catch (e) {
+          debugPrint('[WS-Notification] Error al navegar al tramite desde notificacion: $e');
+        }
+      }
+
+      if (kIsWeb) {
+        _ref.read(notificationListProvider.notifier).addNotification(notificationItem);
+        NotificationOverlayService.showNotification(
+          title: title,
+          message: message,
+          type: type,
+          onTap: onNotificationTap,
+        );
+      } else {
+        final bool isForeground =
+            WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+        final dedupeKey = PushDeduplicator.buildKey(
+          type: type,
+          tramiteId: targetTramiteId,
+          message: message,
+        );
+
+        if (!isForeground) {
+          // App minimizada o en segundo plano: Android FCM nativo ya despliega el push del sistema
+          _ref.read(notificationListProvider.notifier).addNotification(notificationItem);
+        } else if (!NativePushService.deduplicator.shouldSuppress(key: dedupeKey, source: 'ws')) {
+          _ref.read(notificationListProvider.notifier).addNotification(notificationItem);
+          final shownNative = await NativePushService.showSystemNotification(
+            title: title,
+            body: message,
+            type: type,
+            tramiteId: targetTramiteId,
+          );
+          if (!shownNative) {
+            NotificationOverlayService.showNotification(
+              title: title,
+              message: message,
+              type: type,
+              onTap: onNotificationTap,
+            );
+          }
+        }
+      }
 
       // Auto-actualizar la lista de trámites localmente
       await _ref.read(syncWorkerProvider).pullTramites();
@@ -279,11 +322,13 @@ class WebsocketNotificationService {
       // Force invalidate the tracking provider for this tramite to trigger reload
       try {
         final box = Hive.box<TramiteModel>('tramites_box');
-        final targetTramiteId = payload['tramiteId'];
         final tramite = box.values.firstWhere(
-          (t) => t.codigoSeguimiento == targetTramiteId || t.offlineId == targetTramiteId || t.id == targetTramiteId,
+          (t) =>
+              t.codigoSeguimiento == targetTramiteId ||
+              t.offlineId == targetTramiteId ||
+              t.id == targetTramiteId,
           orElse: () => TramiteModel(
-            id: targetTramiteId ?? '',
+            id: targetTramiteId,
             politicaId: 'Instalación de Medidor Eléctrico',
             tenantId: '',
             clienteId: '',
@@ -299,7 +344,6 @@ class WebsocketNotificationService {
       } catch (e) {
         debugPrint('[WS-Notification] Error al invalidar trackingProvider: $e');
       }
-
     } catch (e) {
       debugPrint('[WS-Notification] Error al procesar mensaje: $e');
     }

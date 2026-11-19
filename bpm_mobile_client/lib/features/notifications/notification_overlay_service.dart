@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/navigation/navigation_service.dart';
+import '../../core/theme/smartflow_theme.dart';
 
 class NotificationOverlayService {
   static void showNotification({
@@ -107,19 +108,19 @@ class _SlidingNotificationBannerState extends State<_SlidingNotificationBanner>
       case 'TRAMITE_INICIADO':
       case 'TRAMITE_EN_PROGRESO':
       case 'TRAMITE_PASO_ACTUALIZADO':
-        bgColor = const Color(0xFF1E3A8A); // Royal Blue
+        bgColor = SmartFlowColors.blueDark;
         icon = Icons.info_outline;
         break;
       case 'TRAMITE_COMPLETADO':
-        bgColor = const Color(0xFF10B981); // Emerald Green
+        bgColor = SmartFlowColors.success;
         icon = Icons.check_circle_outline;
         break;
       case 'TRAMITE_CANCELADO':
-        bgColor = const Color(0xFFEF4444); // Crimson Red
+        bgColor = SmartFlowColors.danger;
         icon = Icons.error_outline;
         break;
       default:
-        bgColor = const Color(0xFF1E293B); // Slate
+        bgColor = SmartFlowColors.navy;
         icon = Icons.notifications_none;
     }
 
@@ -134,7 +135,7 @@ class _SlidingNotificationBannerState extends State<_SlidingNotificationBanner>
           child: Material(
             color: Colors.transparent,
             elevation: 10,
-            shadowColor: Colors.black.withOpacity(0.3),
+            shadowColor: Colors.black.withValues(alpha: 0.3),
             borderRadius: BorderRadius.circular(16),
             child: GestureDetector(
               onTap: () {
@@ -148,14 +149,14 @@ class _SlidingNotificationBannerState extends State<_SlidingNotificationBanner>
                 decoration: BoxDecoration(
                   color: bgColor,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.white.withOpacity(0.15)),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
                 ),
                 child: Row(
                   children: [
                     Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
+                        color: Colors.white.withValues(alpha: 0.2),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(

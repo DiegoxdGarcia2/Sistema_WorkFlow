@@ -1,18 +1,96 @@
-import 'package:dio/dio.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter/foundation.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'dart:convert';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'app_config.dart';
+
+/// Perfil real del usuario autenticado almacenado localmente en Hive.
+class UserProfile {
+  final String id;
+  final String nombre;
+  final String apellido;
+  final String email;
+  final String rol;
+  final String tenantId;
+  final String tenantNombre;
+  final String? clienteId;
+
+  const UserProfile({
+    required this.id,
+    required this.nombre,
+    required this.apellido,
+    required this.email,
+    required this.rol,
+    required this.tenantId,
+    required this.tenantNombre,
+    this.clienteId,
+  });
+
+  String get fullName {
+    final combined = '$nombre $apellido'.trim();
+    return combined.isEmpty ? email : combined;
+  }
+
+  String get initials {
+    final parts = fullName.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.length >= 2) {
+      return '${parts.first[0]}${parts[1][0]}'.toUpperCase();
+    }
+    if (parts.isNotEmpty && parts.first.length >= 2) {
+      return parts.first.substring(0, 2).toUpperCase();
+    }
+    return parts.isNotEmpty ? parts.first[0].toUpperCase() : 'SF';
+  }
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    return UserProfile(
+      id: (json['id'] ?? '').toString(),
+      nombre: (json['nombre'] ?? '').toString(),
+      apellido: (json['apellido'] ?? '').toString(),
+      email: (json['email'] ?? '').toString(),
+      rol: (json['rol'] ?? 'CLIENTE').toString(),
+      tenantId: (json['tenantId'] ?? '').toString(),
+      tenantNombre: (json['tenantNombre'] ?? 'SmartFlow BPM').toString(),
+      clienteId: json['clienteId']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'nombre': nombre,
+      'apellido': apellido,
+      'email': email,
+      'rol': rol,
+      'tenantId': tenantId,
+      'tenantNombre': tenantNombre,
+      'clienteId': clienteId,
+    };
+  }
+}
+
+Map<String, dynamic>? decodeJwtClaims(String? token) {
+  if (token == null || token.isEmpty) return null;
+  try {
+    final parts = token.split('.');
+    if (parts.length != 3) return null;
+    final normalized = base64Url.normalize(parts[1]);
+    final decoded = utf8.decode(base64Url.decode(normalized));
+    final map = json.decode(decoded);
+    return map is Map<String, dynamic> ? map : null;
+  } catch (e) {
+    debugPrint('[JWT] Error decodificando claims: $e');
+    return null;
+  }
+}
 
 class AuthTokenNotifier extends Notifier<String?> {
   @override
   String? build() {
     try {
       final box = Hive.box('auth_box');
-      final val = box.get('token') as String?;
-      debugPrint('[AuthTokenNotifier] loaded token from Hive: $val');
-      return val;
+      return box.get('token') as String?;
     } catch (e, s) {
       debugPrint('[AuthTokenNotifier] Error loading token: $e\n$s');
       return null;
@@ -28,7 +106,6 @@ class AuthTokenNotifier extends Notifier<String?> {
       } else {
         box.put('token', token);
       }
-      debugPrint('[AuthTokenNotifier] setToken in Hive success: $token');
     } catch (e, s) {
       debugPrint('[AuthTokenNotifier] Error saving token: $e\n$s');
     }
@@ -43,27 +120,14 @@ class ClientIdNotifier extends Notifier<String?> {
     try {
       final box = Hive.box('auth_box');
       final clienteId = box.get('clienteId') as String?;
-      debugPrint('[ClientIdNotifier] loaded clienteId from Hive: $clienteId');
       if (clienteId != null && clienteId.isNotEmpty) {
         return clienteId;
       }
-
-      // Fallback: extract from token if token is present
-      final token = box.get('token') as String?;
-      if (token != null && token.isNotEmpty) {
-        final parts = token.split('.');
-        if (parts.length == 3) {
-          final payload = parts[1];
-          final normalized = base64Url.normalize(payload);
-          final decoded = utf8.decode(base64Url.decode(normalized));
-          final Map<String, dynamic> claims = json.decode(decoded);
-          final extractedId = claims['clienteId'] as String?;
-          debugPrint('[ClientIdNotifier] Extracted fallback clienteId from JWT: $extractedId');
-          if (extractedId != null && extractedId.isNotEmpty) {
-            box.put('clienteId', extractedId);
-            return extractedId;
-          }
-        }
+      final claims = decodeJwtClaims(box.get('token') as String?);
+      final extractedId = claims?['clienteId']?.toString();
+      if (extractedId != null && extractedId.isNotEmpty) {
+        box.put('clienteId', extractedId);
+        return extractedId;
       }
     } catch (e, s) {
       debugPrint('[ClientIdNotifier] Error building: $e\n$s');
@@ -80,7 +144,6 @@ class ClientIdNotifier extends Notifier<String?> {
       } else {
         box.put('clienteId', clientId);
       }
-      debugPrint('[ClientIdNotifier] setClientId in Hive success: $clientId');
     } catch (e, s) {
       debugPrint('[ClientIdNotifier] Error saving clientId: $e\n$s');
     }
@@ -89,12 +152,65 @@ class ClientIdNotifier extends Notifier<String?> {
 
 final clientIdProvider = NotifierProvider<ClientIdNotifier, String?>(() => ClientIdNotifier());
 
+class UserProfileNotifier extends Notifier<UserProfile?> {
+  @override
+  UserProfile? build() {
+    try {
+      final box = Hive.box('auth_box');
+      final raw = box.get('user_profile');
+      if (raw is String && raw.isNotEmpty) {
+        final decoded = json.decode(raw);
+        if (decoded is Map<String, dynamic>) {
+          return UserProfile.fromJson(decoded);
+        }
+      } else if (raw is Map) {
+        return UserProfile.fromJson(Map<String, dynamic>.from(raw));
+      }
+
+      // Fallback para sesiones previas basadas solo en JWT
+      final claims = decodeJwtClaims(box.get('token') as String?);
+      if (claims != null) {
+        return UserProfile(
+          id: (claims['id'] ?? '').toString(),
+          nombre: '',
+          apellido: '',
+          email: (claims['sub'] ?? '').toString(),
+          rol: (claims['rol'] ?? 'CLIENTE').toString(),
+          tenantId: (claims['tenantId'] ?? '').toString(),
+          tenantNombre: 'SmartFlow BPM',
+          clienteId: claims['clienteId']?.toString(),
+        );
+      }
+    } catch (e, s) {
+      debugPrint('[UserProfileNotifier] Error cargando perfil: $e\n$s');
+    }
+    return null;
+  }
+
+  void setProfile(UserProfile? profile) {
+    state = profile;
+    try {
+      final box = Hive.box('auth_box');
+      if (profile == null) {
+        box.delete('user_profile');
+      } else {
+        box.put('user_profile', json.encode(profile.toJson()));
+      }
+    } catch (e, s) {
+      debugPrint('[UserProfileNotifier] Error guardando perfil: $e\n$s');
+    }
+  }
+}
+
+final userProfileProvider =
+    NotifierProvider<UserProfileNotifier, UserProfile?>(() => UserProfileNotifier());
+
 final dioProvider = Provider<Dio>((ref) {
   final dio = Dio(
     BaseOptions(
-      baseUrl: AppConfig.apiUrl, 
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 10),
+      baseUrl: AppConfig.apiUrl,
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 30),
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -112,13 +228,11 @@ final dioProvider = Provider<Dio>((ref) {
     },
     onError: (DioException e, handler) {
       if (e.response?.statusCode == 401) {
-        // TODO: Manejar expiración de sesión (Logout automático)
+        debugPrint('[HTTP] Sesión no autorizada (401) en ${e.requestOptions.path}');
       }
       return handler.next(e);
     },
   ));
-
-  dio.interceptors.add(LogInterceptor(requestBody: true, responseBody: true));
 
   return dio;
 });

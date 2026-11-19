@@ -34,6 +34,9 @@ public class TramiteController {
     private final com.bpm.inteligente.repository.UsuarioRepository usuarioRepo;
     private final DocumentoVersionadoRepository docRepository;
 
+    @org.springframework.beans.factory.annotation.Value("${ai.microservice.url:http://localhost:8000}")
+    private String aiMicroserviceUrl;
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public TramiteDTO iniciar(@Valid @RequestBody IniciarTramiteRequest request) {
@@ -52,8 +55,26 @@ public class TramiteController {
     @PostMapping("/sync")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public SyncResponseDTO sincronizarOffline(@RequestBody List<@Valid SyncRequestDTO> requests) {
-        syncQueueProducer.enqueueAll(requests);
-        return new SyncResponseDTO(requests != null ? requests.size() : 0, "QUEUED");
+        if (requests == null || requests.isEmpty()) {
+            return new SyncResponseDTO(0, "EMPTY");
+        }
+        try {
+            syncQueueProducer.enqueueAll(requests);
+            return new SyncResponseDTO(requests.size(), "QUEUED");
+        } catch (Exception ex) {
+            int procesados = 0;
+            for (SyncRequestDTO req : requests) {
+                tramiteService.iniciar(
+                        req.getPoliticaId(),
+                        req.getUsuarioId(),
+                        req.getClienteId(),
+                        req.getDocumentoCliente(),
+                        req.getClienteNombre()
+                );
+                procesados++;
+            }
+            return new SyncResponseDTO(procesados, "SYNCED_DIRECT");
+        }
     }
 
     @PostMapping("/ai-iniciar")
@@ -96,7 +117,10 @@ public class TramiteController {
 
         // 3. Llamar a Python
         org.springframework.web.client.RestTemplate restTemplate = new org.springframework.web.client.RestTemplate();
-        String pythonUrl = "http://localhost:8000/api/ai/forms/assign-workflow";
+        String aiBase = (aiMicroserviceUrl != null && !aiMicroserviceUrl.isBlank())
+                ? aiMicroserviceUrl.replaceAll("/+$", "")
+                : "http://localhost:8000";
+        String pythonUrl = aiBase + "/api/ai/forms/assign-workflow";
         com.bpm.inteligente.dto.ai.AiFromPythonResponse pyRes;
         try {
             pyRes = restTemplate.postForObject(pythonUrl, pythonReq, com.bpm.inteligente.dto.ai.AiFromPythonResponse.class);

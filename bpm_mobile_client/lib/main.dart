@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'core/models/tramite_model.dart';
+import 'core/theme/smartflow_theme.dart';
 import 'features/notifications/websocket_notification_service.dart';
 import 'features/notifications/fcm_service.dart';
 import 'core/network/network_provider.dart';
@@ -71,19 +72,9 @@ class _BpmMobileAppState extends ConsumerState<BpmMobileApp> {
     return MaterialApp(
       navigatorKey: navigatorKey,
       scaffoldMessengerKey: scaffoldMessengerKey,
-      title: 'BPM Cliente',
+      title: 'SmartFlow BPM',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0D47A1), // Azul oscuro institucional
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-        appBarTheme: const AppBarTheme(
-          centerTitle: true,
-          elevation: 0,
-        ),
-      ),
+      theme: SmartFlowTheme.light(),
       home: const LoginScreen(),
     );
   }

@@ -47,6 +47,7 @@ app.include_router(rag_router, prefix="/api/ai")
 _cors_origins = [
     "http://localhost:4200",
     "http://localhost:8080",
+    "http://localhost:50000",
 ]
 for env_key in ("CORS_ORIGIN", "BACKEND_ORIGIN", "CORS_ALLOWED_ORIGIN"):
     val = os.getenv(env_key, "")

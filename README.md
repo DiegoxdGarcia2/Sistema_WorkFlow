@@ -1,24 +1,24 @@
-# ⚡ BPM Inteligente — Motor de Workflows
+# ⚡ SmartFlow BPM — Plataforma SaaS de Gestión de Procesos e IA
 
 <div align="center">
 
-[![Desplegado en Google Cloud Run](https://img.shields.io/badge/Desplegado%20en-Google%20Cloud%20Run-blue?logo=google-cloud&logoColor=white&style=for-the-badge)](https://bpm-frontend-238791343286.us-central1.run.app)
+[![Desplegado en Google Cloud Run](https://img.shields.io/badge/Frontend%20Desplegado-Google%20Cloud%20Run-2563EB?logo=google-cloud&logoColor=white&style=for-the-badge)](https://bpm-frontend-qhorwtvtra-uc.a.run.app)
+[![APK Android SmartFlow BPM](https://img.shields.io/badge/App%20M%C3%B3vil%20APK-Google%20Drive-EA580C?logo=android&logoColor=white&style=for-the-badge)](https://drive.google.com/drive/folders/1JoX0wSXaTZKZXYCBVTMaUWYvhOyrKOzo)
 
-### 🪐 ACCESO RÁPIDO A LA PLATAFORMA EN PRODUCCIÓN
-## 🔗 [¡ENTRAR A BPM INTELIGENTE AQUÍ!](https://bpm-frontend-238791343286.us-central1.run.app)
-
-admin@cre.com
-admin123
+### 🚀 ACCESO PÚBLICO A LA PLATAFORMA Y APP MÓVIL
+## 🔗 [ENTRAR A SMARTFLOW BPM (LANDING Y PORTAL WEB)](https://bpm-frontend-qhorwtvtra-uc.a.run.app)
+### 📱 [DESCARGAR APK ANDROID (SMARTFLOW BPM EN GOOGLE DRIVE)](https://drive.google.com/drive/folders/1JoX0wSXaTZKZXYCBVTMaUWYvhOyrKOzo)
 
 ---
 
 </div>
 
 > [!IMPORTANT]
-> ### 🚀 Enlaces de Producción (Cloud Run)
-> - **Portal de Usuario / Frontend (Angular 19):** [https://bpm-frontend-238791343286.us-central1.run.app](https://bpm-frontend-238791343286.us-central1.run.app)
-> - **Core API Gateway (Spring Boot + Redis Sidecar):** [https://bpm-backend-core-238791343286.us-central1.run.app](https://bpm-backend-core-238791343286.us-central1.run.app)
-> - **Microservicio de IA (FastAPI):** [https://bpm-ai-microservice-238791343286.us-central1.run.app](https://bpm-ai-microservice-238791343286.us-central1.run.app)
+> ### 🌐 Enlaces Públicos de Producción y Descarga
+> - **Sitio Web / Landing Page y Portal Web (Angular 19):** [https://bpm-frontend-qhorwtvtra-uc.a.run.app](https://bpm-frontend-qhorwtvtra-uc.a.run.app)
+> - **App Móvil Android (`SmartFlow BPM` — APK en Google Drive):** [https://drive.google.com/drive/folders/1JoX0wSXaTZKZXYCBVTMaUWYvhOyrKOzo](https://drive.google.com/drive/folders/1JoX0wSXaTZKZXYCBVTMaUWYvhOyrKOzo)
+>
+> *(Por seguridad e higiene ante ataques externos, las URLs internas de los microservicios backend e IA no se exponen públicamente en este repositorio.)*
 
 ---
 
@@ -109,15 +109,22 @@ python main.py
 ```
 Estará disponible en **http://localhost:8000**.
 
-### 4️⃣ Levantar la App Móvil (Flutter)
+### 4️⃣ Levantar o Compilar la App Móvil (Flutter)
 
 Abrir **otra terminal** en la carpeta `bpm_mobile_client`:
 
 ```powershell
 cd "d:\Software 1er Parcial\bpm_mobile_client"
 
-# Correr en simulador Android o iOS
+# Correr en desarrollo local (emulador o teléfono conectado)
 flutter run
+
+# Compilar APK release inyectando endpoints de producción por --dart-define
+flutter build apk --release `
+  --dart-define=USE_PROD=true `
+  --dart-define=BPM_API_URL=https://<tu-backend>/api `
+  --dart-define=BPM_WS_URL=wss://<tu-backend>/ws-bpm `
+  --dart-define=BPM_AI_URL=https://<tu-ia>/api/ai
 ```
 
 ---

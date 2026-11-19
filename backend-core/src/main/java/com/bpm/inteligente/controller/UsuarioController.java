@@ -29,6 +29,7 @@ public class UsuarioController {
     private final com.bpm.inteligente.service.SubscriptionQuotaService quotaService;
     private final com.bpm.inteligente.repository.TenantRepository tenantRepo;
     private final com.bpm.inteligente.service.EmailNotificationService emailService;
+    private final com.bpm.inteligente.service.NotificationService notificationService;
 
     @GetMapping("/tenant/{tenantId}")
     public List<Usuario> listarPorTenant(@PathVariable String tenantId) {
@@ -144,5 +145,53 @@ public class UsuarioController {
         String token = payload.get("token");
         user.setFcmToken(token);
         usuarioRepo.save(user);
+    }
+
+    @PostMapping("/{id}/test-push")
+    public java.util.Map<String, Object> simularNotificacionPush(
+            @PathVariable String id,
+            @RequestBody(required = false) java.util.Map<String, Object> payload) {
+        Usuario user = usuarioRepo.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado: " + id));
+
+        java.util.Map<String, Object> body = payload != null ? payload : java.util.Map.of();
+        String tipo = body.get("type") != null ? body.get("type").toString() : "TRAMITE_PASO_ACTUALIZADO";
+        String titulo = body.get("title") != null ? body.get("title").toString() : "Simulacro Push · SmartFlow";
+        String mensaje = body.get("message") != null
+                ? body.get("message").toString()
+                : "Tu trámite avanzó a la siguiente etapa y está listo para revisión.";
+        String tramiteId = body.get("tramiteId") != null ? body.get("tramiteId").toString() : "";
+
+        int delaySeconds = 0;
+        Object rawDelay = body.get("delaySeconds");
+        if (rawDelay instanceof Number n) {
+            delaySeconds = n.intValue();
+        } else if (rawDelay != null) {
+            try {
+                delaySeconds = Integer.parseInt(rawDelay.toString().trim());
+            } catch (NumberFormatException ignored) {}
+        }
+        delaySeconds = Math.max(0, Math.min(delaySeconds, 15));
+
+        if (delaySeconds > 0) {
+            final int waitSec = delaySeconds;
+            java.util.concurrent.CompletableFuture.runAsync(
+                    () -> notificationService.enviarNotificacionSimulacro(user, tipo, tramiteId, titulo, mensaje),
+                    java.util.concurrent.CompletableFuture.delayedExecutor(waitSec, java.util.concurrent.TimeUnit.SECONDS)
+            );
+            java.util.Map<String, Object> scheduled = new java.util.HashMap<>();
+            scheduled.put("success", true);
+            scheduled.put("scheduled", true);
+            scheduled.put("delaySeconds", delaySeconds);
+            scheduled.put("firebaseInitialized", notificationService.isFirebaseReady());
+            scheduled.put("fcmTokenRegistered", user.getFcmToken() != null && !user.getFcmToken().isBlank());
+            scheduled.put("type", tipo);
+            scheduled.put("title", titulo);
+            scheduled.put("message", mensaje);
+            scheduled.put("tramiteId", tramiteId);
+            return scheduled;
+        }
+
+        return notificationService.enviarNotificacionSimulacro(user, tipo, tramiteId, titulo, mensaje);
     }
 }

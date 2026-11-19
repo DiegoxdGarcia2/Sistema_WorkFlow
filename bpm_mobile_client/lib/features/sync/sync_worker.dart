@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -23,10 +24,12 @@ class SyncWorker {
 
   void startListening() {
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen((results) {
-      final isOnline = results.contains(ConnectivityResult.wifi) || results.contains(ConnectivityResult.mobile);
+      final isOnline = results.contains(ConnectivityResult.wifi) ||
+          results.contains(ConnectivityResult.mobile) ||
+          results.contains(ConnectivityResult.ethernet);
       if (isOnline) {
         if (kDebugMode) {
-          print('✅ Red detectada. Intentando sincronización masiva...');
+          debugPrint('[SyncWorker] Red detectada. Intentando sincronización masiva...');
         }
         pushPendingTramites();
       }
@@ -37,6 +40,21 @@ class SyncWorker {
     _connectivitySubscription?.cancel();
   }
 
+  Future<Response<dynamic>> _sendSyncOrDirect(Map<String, dynamic> dto) async {
+    try {
+      final response = await dio.post('/tramites/sync', data: [dto]);
+      if (response.statusCode == 202 || response.statusCode == 200) {
+        return response;
+      }
+    } on DioException catch (e) {
+      final status = e.response?.statusCode;
+      if (status != null && status >= 400 && status < 500) {
+        rethrow;
+      }
+    }
+    return dio.post('/tramites', data: dto);
+  }
+
   Future<void> pushPendingTramites() async {
     if (_isSyncing) return;
 
@@ -44,15 +62,14 @@ class SyncWorker {
     final pendingTramites = box.values.where((t) => t.syncStatus == 'PENDING').toList();
 
     if (pendingTramites.isEmpty) {
-      if (kDebugMode) print('No hay trámites pendientes de sincronización.');
       return;
     }
 
     _isSyncing = true;
     int consecutiveFailures = 0;
+    bool anySynced = false;
 
     try {
-      // Iterar sobre los trámites pendientes y publicarlos al endpoint configurado en la Fase 2
       for (final tramite in pendingTramites) {
         bool synced = false;
 
@@ -67,18 +84,16 @@ class SyncWorker {
               offlineId: tramite.offlineId,
             ).toJson();
 
-            // Encolamiento asíncrono hacia Spring Boot -> Redis Broker
-            final response = await dio.post('/tramites/sync', data: dto);
+            final response = await _sendSyncOrDirect(dto);
 
-            if (response.statusCode == 202 || response.statusCode == 200) {
-              // Si el servidor encoló exitosamente, marcamos el trámite local como subido a la nube.
+            if (response.statusCode == 202 ||
+                response.statusCode == 201 ||
+                response.statusCode == 200) {
               tramite.syncStatus = 'SYNCED';
               await tramite.save();
-              if (kDebugMode) {
-                print('☁️ Sincronizado trámite con éxito: ${tramite.offlineId}');
-              }
+              anySynced = true;
               synced = true;
-              consecutiveFailures = 0; // Reiniciar fallos consecutivos al tener éxito
+              consecutiveFailures = 0;
             } else {
               throw DioException(
                 requestOptions: response.requestOptions,
@@ -87,48 +102,35 @@ class SyncWorker {
               );
             }
           } on DioException catch (e) {
-            final isNetworkOrServer = _isNetworkOrServerError(e);
-
-            if (isNetworkOrServer) {
+            if (_isNetworkOrServerError(e)) {
               consecutiveFailures++;
-              if (kDebugMode) {
-                print('⚠️ Fallo de red detectado al sincronizar trámite ${tramite.offlineId}. Fallos consecutivos: $consecutiveFailures/3');
-              }
-
               if (consecutiveFailures >= 3) {
-                if (kDebugMode) {
-                  print('❌ Se alcanzaron 3 fallos de red consecutivos. Deteniendo sincronización masiva. Trámites pendientes quedan como PENDING.');
-                }
-                break; // Detener la sincronización del lote completo
+                break;
               }
-
               final delaySeconds = 2 * (1 << (consecutiveFailures - 1));
-              if (kDebugMode) {
-                print('⏳ Esperando $delaySeconds segundos antes del próximo intento (back-off exponencial)...');
-              }
               await Future.delayed(Duration(seconds: delaySeconds));
             } else {
-              // Error de cliente (ej. 400 Bad Request) - no reintentamos
-              if (kDebugMode) {
-                print('❌ Error de validación/cliente (${e.response?.statusCode}) en trámite ${tramite.offlineId}. Se omite de este lote. Error: ${e.message}');
-              }
-              synced = true; // Salir del bucle para este trámite en particular
+              debugPrint(
+                '[SyncWorker] Error de validación (${e.response?.statusCode}) en ${tramite.offlineId}: ${e.message}',
+              );
+              synced = true;
             }
           } catch (e) {
-            if (kDebugMode) {
-              print('❌ Error inesperado al sincronizar trámite ${tramite.offlineId}: $e');
-            }
-            synced = true; // Salir del bucle para este trámite en particular
+            debugPrint('[SyncWorker] Error inesperado en ${tramite.offlineId}: $e');
+            synced = true;
           }
         }
 
-        // Si alcanzamos el límite de fallos consecutivos de red, rompemos el bucle exterior también
         if (consecutiveFailures >= 3) {
           break;
         }
       }
     } finally {
       _isSyncing = false;
+    }
+
+    if (anySynced) {
+      await pullTramites();
     }
   }
 
@@ -155,14 +157,14 @@ class SyncWorker {
 
     try {
       final response = await dio.get('/tramites/mis-tramites');
-      if (response.statusCode == 200) {
-        final List<dynamic> data = response.data;
+      if (response.statusCode == 200 && response.data is List) {
+        final List<dynamic> data = response.data as List<dynamic>;
         final box = Hive.box<TramiteModel>('tramites_box');
-        
-        // Preserve pending offline tramites
+
+        // Preservar trámites pendientes locales offline
         final pendingTramites = box.values.where((t) => t.syncStatus == 'PENDING').toList();
         await box.clear();
-        
+
         for (final pending in pendingTramites) {
           await box.add(pending);
         }
@@ -173,40 +175,114 @@ class SyncWorker {
           final t = item['tramite'];
           if (t == null) continue;
 
-          final String id = t['id'] ?? '';
+          final String id = (t['id'] ?? '').toString();
           if (id.isEmpty || processedIds.contains(id)) {
             continue;
           }
           processedIds.add(id);
 
+          final rawCodigo = t['codigoSeguimiento']?.toString();
+          final codigo = (rawCodigo != null && rawCodigo.isNotEmpty) ? rawCodigo : id;
+
           final model = TramiteModel(
-            politicaId: t['politicaNombre'] ?? t['politicaId'] ?? 'Desconocido',
-            usuarioId: t['clienteId'] ?? '',
-            clienteId: t['clienteId'] ?? '',
-            tenantId: t['tenantId'] ?? '',
-            documentoCliente: t['documentoCliente'] ?? '',
-            clienteNombre: t['clienteNombre'] ?? '',
+            id: id,
+            politicaId: (t['politicaNombre'] ?? t['politicaId'] ?? 'Trámite BPM').toString(),
+            usuarioId: (t['clienteId'] ?? '').toString(),
+            clienteId: (t['clienteId'] ?? '').toString(),
+            tenantId: (t['tenantId'] ?? '').toString(),
+            documentoCliente: (t['documentoCliente'] ?? '').toString(),
+            clienteNombre: (t['clienteNombre'] ?? '').toString(),
             offlineId: id,
           )
-            ..estado = t['estado'] ?? 'DESCONOCIDO'
-            ..codigoSeguimiento = id
+            ..estado = (t['estado'] ?? 'INICIADO').toString()
+            ..codigoSeguimiento = codigo
             ..syncStatus = 'SYNCED'
-            ..iniciadoEn = t['iniciadoEn'] != null ? DateTime.parse(t['iniciadoEn']) : DateTime.now()
-            ..finalizadoEn = t['finalizadoEn'] != null ? DateTime.parse(t['finalizadoEn']) : null;
-            
+            ..iniciadoEn = t['iniciadoEn'] != null
+                ? DateTime.tryParse(t['iniciadoEn'].toString()) ?? DateTime.now()
+                : DateTime.now()
+            ..finalizadoEn = t['finalizadoEn'] != null
+                ? DateTime.tryParse(t['finalizadoEn'].toString())
+                : null;
+
           await box.add(model);
-        }
-        
-        if (kDebugMode) {
-          print('📥 Trámites descargados de la nube con éxito. Total: ${processedIds.length}');
         }
       }
     } on DioException catch (e) {
-      if (kDebugMode) {
-        print('❌ Error al descargar trámites: ${e.message}');
-      }
+      debugPrint('[SyncWorker] Error al descargar trámites: ${e.message}');
     } finally {
       _isPulling = false;
     }
+  }
+
+  /// Descarga políticas activas del tenant y las cachea en Hive para modo Offline-First.
+  Future<List<Map<String, dynamic>>> fetchAndCachePoliticas(String tenantId) async {
+    final authBox = Hive.box('auth_box');
+
+    if (tenantId.isNotEmpty) {
+      try {
+        final resp = await dio.get('/politicas/tenant/$tenantId/activas');
+        if (resp.statusCode == 200 && resp.data is List) {
+          final normalized = (resp.data as List)
+              .whereType<Map>()
+              .map((raw) {
+                final m = Map<String, dynamic>.from(raw);
+                return <String, dynamic>{
+                  'id': (m['id'] ?? '').toString(),
+                  'nombre': (m['nombre'] ?? 'Política sin nombre').toString(),
+                  'descripcion': (m['descripcion'] ?? '').toString(),
+                  'requisitosIniciales': List<String>.from(m['requisitosIniciales'] ?? const []),
+                };
+              })
+              .where((p) => (p['id'] as String).isNotEmpty)
+              .toList();
+
+          if (normalized.isNotEmpty) {
+            await authBox.put('cached_politicas', json.encode(normalized));
+            return normalized;
+          }
+        }
+      } catch (e) {
+        debugPrint('[SyncWorker] Usando caché offline de políticas: $e');
+      }
+    }
+
+    return getCachedPoliticas();
+  }
+
+  List<Map<String, dynamic>> getCachedPoliticas() {
+    try {
+      final authBox = Hive.box('auth_box');
+      final raw = authBox.get('cached_politicas');
+      if (raw is String && raw.isNotEmpty) {
+        final decoded = json.decode(raw);
+        if (decoded is List) {
+          final list = decoded
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          if (list.isNotEmpty) return list;
+        }
+      }
+    } catch (_) {}
+
+    return [
+      {
+        'id': 'Instalación de Medidor Eléctrico',
+        'nombre': 'Instalación de Medidor Eléctrico',
+        'descripcion': 'Solicitud estándar offline de nueva acometida o medidor.',
+        'requisitosIniciales': <String>[],
+      },
+    ];
+  }
+
+  /// Resuelve el nombre amigable de una política a partir del caché local en Hive.
+  String resolvePolicyDisplayName(String politicaIdOrName) {
+    for (final p in getCachedPoliticas()) {
+      if (p['id']?.toString() == politicaIdOrName) {
+        final nombre = p['nombre']?.toString();
+        if (nombre != null && nombre.isNotEmpty) return nombre;
+      }
+    }
+    return politicaIdOrName;
   }
 }

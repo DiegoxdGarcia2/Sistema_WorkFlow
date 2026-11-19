@@ -7,6 +7,7 @@ import com.bpm.inteligente.repository.UsuarioRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -21,10 +22,34 @@ public class NotificationService {
     private final RedisTemplate<String, Object> redisTemplate;
     private final UsuarioRepository usuarioRepo;
     private final FirebaseMessagingService firebaseMessagingService;
+    private final SimpMessagingTemplate messagingTemplate;
+
+    public boolean isFirebaseReady() {
+        return firebaseMessagingService.isFirebaseReady();
+    }
+
+    private boolean publicarEnWebSocket(String clienteId, SocketMessageDTO socketMessage) {
+        String channel = "websocket:tramite:cliente:" + clienteId;
+        String destination = "/topic/tramite/cliente/" + clienteId;
+        try {
+            redisTemplate.convertAndSend(channel, socketMessage);
+            return true;
+        } catch (Exception e) {
+            log.debug("Redis no disponible para '{}'. Entregando directamente en '{}': {}",
+                    channel, destination, e.getMessage());
+            try {
+                messagingTemplate.convertAndSend(destination, socketMessage);
+                return true;
+            } catch (Exception wsEx) {
+                log.error("Fallo al entregar notificación directa por WebSocket STOMP", wsEx);
+                return false;
+            }
+        }
+    }
 
     /**
-     * Envía una notificación en tiempo real a Redis, la cual se retransmitirá 
-     * por WebSocket al cliente correspondiente y por Push notification vía Firebase.
+     * Envía una notificación en tiempo real por Redis/WebSocket al cliente correspondiente
+     * y por notificación Push vía Firebase (FCM).
      */
     public void enviarNotificacionTramite(Tramite tramite, String tipo, String mensaje) {
         if (tramite.getClienteId() == null || tramite.getClienteId().trim().isEmpty()) {
@@ -44,39 +69,14 @@ public class NotificationService {
                 .payload(payload)
                 .build();
 
-        String channel = "websocket:tramite:cliente:" + tramite.getClienteId();
-        log.info("Publicando notificación en canal '{}': {}", channel, mensaje);
-        
-        try {
-            redisTemplate.convertAndSend(channel, socketMessage);
-        } catch (Exception e) {
-            log.error("Fallo al publicar la notificación en Redis Pub/Sub", e);
-        }
+        log.info("Publicando notificación para cliente '{}': {}", tramite.getClienteId(), mensaje);
+        publicarEnWebSocket(tramite.getClienteId(), socketMessage);
 
         // --- ENVIAR NOTIFICACIÓN PUSH VÍA FIREBASE (FCM) ---
         try {
             List<Usuario> usuarios = usuarioRepo.findByClienteId(tramite.getClienteId());
             if (usuarios != null && !usuarios.isEmpty()) {
-                String title = "Actualización de Trámite";
-                if (tipo != null) {
-                    switch (tipo.toUpperCase()) {
-                        case "TRAMITE_INICIADO":
-                            title = "Nuevo Trámite Iniciado";
-                            break;
-                        case "TRAMITE_EN_PROGRESO":
-                            title = "Trámite en Progreso";
-                            break;
-                        case "TRAMITE_PASO_ACTUALIZADO":
-                            title = "Trámite Avanzado";
-                            break;
-                        case "TRAMITE_COMPLETADO":
-                            title = "¡Trámite Completado!";
-                            break;
-                        case "TRAMITE_CANCELADO":
-                            title = "Trámite Cancelado";
-                            break;
-                    }
-                }
+                String title = resolverTituloPorTipo(tipo);
 
                 Map<String, String> fcmData = new HashMap<>();
                 fcmData.put("tramiteId", tramite.getId() != null ? tramite.getId() : "");
@@ -124,14 +124,8 @@ public class NotificationService {
                 .payload(payload)
                 .build();
 
-        String channel = "websocket:tramite:cliente:" + tramite.getClienteId();
-        log.info("Publicando notificación de documentos requeridos en canal '{}': {}", channel, mensaje);
-        
-        try {
-            redisTemplate.convertAndSend(channel, socketMessage);
-        } catch (Exception e) {
-            log.error("Fallo al publicar la notificación de documentos en Redis Pub/Sub", e);
-        }
+        log.info("Publicando notificación de documentos requeridos para cliente '{}': {}", tramite.getClienteId(), mensaje);
+        publicarEnWebSocket(tramite.getClienteId(), socketMessage);
 
         // --- ENVIAR NOTIFICACIÓN PUSH VÍA FIREBASE (FCM) ---
         try {
@@ -169,5 +163,92 @@ public class NotificationService {
         } catch (Exception e) {
             log.error("Error al procesar el envío de notificación push de documentos", e);
         }
+    }
+
+    /**
+     * Dispara un simulacro real de notificación Push FCM + WebSocket STOMP para demostraciones.
+     */
+    public Map<String, Object> enviarNotificacionSimulacro(
+            Usuario user,
+            String tipo,
+            String tramiteId,
+            String titulo,
+            String mensaje) {
+        String clienteId = (user.getClienteId() != null && !user.getClienteId().isBlank())
+                ? user.getClienteId()
+                : user.getId();
+        String safeType = (tipo != null && !tipo.isBlank()) ? tipo : "TRAMITE_PASO_ACTUALIZADO";
+        String safeTitle = (titulo != null && !titulo.isBlank()) ? titulo : resolverTituloPorTipo(safeType);
+        String safeMessage = (mensaje != null && !mensaje.isBlank())
+                ? mensaje
+                : "Tu trámite avanzó a la siguiente etapa y está listo para revisión.";
+        String safeTramiteId = tramiteId != null ? tramiteId : "";
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("tramiteId", safeTramiteId);
+        payload.put("mensaje", safeMessage);
+        payload.put("simulacro", true);
+
+        SocketMessageDTO socketMessage = SocketMessageDTO.builder()
+                .type(safeType)
+                .payload(payload)
+                .build();
+
+        String wsChannel = "/topic/tramite/cliente/" + clienteId;
+        boolean websocketSent = publicarEnWebSocket(clienteId, socketMessage);
+
+        boolean firebaseReady = firebaseMessagingService.isFirebaseReady();
+        boolean tokenPresent = user.getFcmToken() != null && !user.getFcmToken().isBlank();
+        boolean fcmSent = false;
+        String fcmMessageId = null;
+        String fcmError = null;
+
+        if (firebaseReady && tokenPresent) {
+            Map<String, String> fcmData = new HashMap<>();
+            fcmData.put("tramiteId", safeTramiteId);
+            fcmData.put("type", safeType);
+            fcmData.put("mensaje", safeMessage);
+            fcmData.put("simulacro", "true");
+            try {
+                fcmMessageId = firebaseMessagingService.enviarNotificacionPushConResultado(
+                        user.getFcmToken(),
+                        safeTitle,
+                        safeMessage,
+                        fcmData
+                );
+                fcmSent = true;
+            } catch (Exception ex) {
+                fcmError = ex.getMessage();
+            }
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("success", websocketSent || fcmSent);
+        result.put("firebaseInitialized", firebaseReady);
+        result.put("fcmTokenRegistered", tokenPresent);
+        result.put("fcmSent", fcmSent);
+        result.put("fcmMessageId", fcmMessageId);
+        result.put("fcmError", fcmError);
+        result.put("websocketSent", websocketSent);
+        result.put("websocketChannel", wsChannel);
+        result.put("type", safeType);
+        result.put("title", safeTitle);
+        result.put("message", safeMessage);
+        result.put("tramiteId", safeTramiteId);
+        return result;
+    }
+
+    private String resolverTituloPorTipo(String tipo) {
+        if (tipo == null) return "Actualización de Trámite";
+        return switch (tipo.toUpperCase()) {
+            case "TRAMITE_INICIADO" -> "Nuevo Trámite Iniciado";
+            case "TRAMITE_EN_PROGRESO" -> "Trámite en Progreso";
+            case "TRAMITE_PASO_ACTUALIZADO" -> "Trámite Avanzado";
+            case "TRAMITE_COMPLETADO" -> "¡Trámite Completado!";
+            case "TRAMITE_CANCELADO" -> "Trámite Cancelado";
+            case "PREREQUISITOS_REQUERIDOS" -> "Documentos Requeridos";
+            case "DOCUMENTO_REQUERIDO_PASO" -> "Se Requiere un Documento";
+            default -> "Actualización de Trámite";
+        };
     }
 }

@@ -1,16 +1,27 @@
 /// Configuración de entorno para la app móvil BPM.
 ///
-/// Cambia [useProd] a `true` para apuntar a producción en Cloud Run,
-/// o `false` para desarrollo local.
+/// Activa producción en compilación con `--dart-define=USE_PROD=true`
+/// junto con `--dart-define=BPM_API_URL=...`, `BPM_WS_URL=...` y `BPM_AI_URL=...`.
 class AppConfig {
   AppConfig._();
 
-  /// ═══ CAMBIAR AQUÍ PARA ALTERNAR ENTRE LOCAL Y PRODUCCIÓN ═══
-  static const bool useProd = true;
+  /// ═══ ACTIVAR PRODUCCIÓN EN COMPILACIÓN (--dart-define=USE_PROD=true) ═══
+  static const bool useProd =
+      bool.fromEnvironment('USE_PROD', defaultValue: false);
 
-  // ── URLs de Producción (Cloud Run) ──
-  static const String _prodApiUrl = 'https://bpm-backend-core-238791343286.us-central1.run.app/api';
-  static const String _prodWsUrl = 'wss://bpm-backend-core-238791343286.us-central1.run.app/ws-bpm';
+  // ── URLs de Producción (inyectadas en build mediante --dart-define) ──
+  static const String _prodApiUrl = String.fromEnvironment(
+    'BPM_API_URL',
+    defaultValue: 'https://api.smartflow.example/api',
+  );
+  static const String _prodWsUrl = String.fromEnvironment(
+    'BPM_WS_URL',
+    defaultValue: 'wss://api.smartflow.example/ws-bpm',
+  );
+  static const String _prodAiUrl = String.fromEnvironment(
+    'BPM_AI_URL',
+    defaultValue: 'https://ai.smartflow.example/api/ai',
+  );
 
   // ── URLs de Desarrollo Local ──
   static const String _devApiUrlWeb = 'http://localhost:8080/api';
@@ -37,7 +48,7 @@ class AppConfig {
 
   /// URL del Microservicio de IA (FastAPI) para Visión IA / Voz
   static String get aiServiceUrl {
-    if (useProd) return 'https://bpm-ai-microservice-238791343286.us-central1.run.app/api/ai';
+    if (useProd) return _prodAiUrl;
     return const bool.fromEnvironment('dart.library.html', defaultValue: false)
         ? 'http://localhost:8000/api/ai'
         : 'http://192.168.100.31:8000/api/ai';
