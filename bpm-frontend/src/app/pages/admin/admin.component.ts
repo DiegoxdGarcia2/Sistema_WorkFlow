@@ -13,11 +13,12 @@ import { ClienteService } from '../../services/cliente.service';
 import { ClienteDTO } from '../../models/bpm.models';
 import { MlAnalyticsComponent } from './ml-analytics.component';
 import { TensorflowDashboardComponent } from './tensorflow-dashboard.component';
+import { BillingSubscriptionComponent } from './billing-subscription.component';
 
 @Component({
   selector: 'app-admin',
   standalone: true,
-  imports: [CommonModule, FormsModule, FormBuilderComponent, MonitorComponent, MlAnalyticsComponent, TensorflowDashboardComponent],
+  imports: [CommonModule, FormsModule, FormBuilderComponent, MonitorComponent, MlAnalyticsComponent, TensorflowDashboardComponent, BillingSubscriptionComponent],
   template: `
     <div class="flex h-[calc(100vh-4rem)] bg-premium text-slate-100 relative overflow-hidden">
       <!-- Fondo con gradiente sutil -->
@@ -75,7 +76,7 @@ import { TensorflowDashboardComponent } from './tensorflow-dashboard.component';
             }
           </div>
 
-          @if (seccionActiva() !== 'formularios' && seccionActiva() !== 'audit') {
+          @if (seccionActiva() !== 'formularios' && seccionActiva() !== 'audit' && seccionActiva() !== 'suscripcion') {
             <!-- Stats Grid -->
             <div class="grid grid-cols-4 gap-6 mb-10">
               @for (stat of stats(); track stat.label) {
@@ -418,17 +419,35 @@ import { TensorflowDashboardComponent } from './tensorflow-dashboard.component';
 
                 <div class="w-full h-px bg-slate-800/40 my-1 relative z-10"></div>
                 
-                <div class="w-full flex items-center justify-between relative z-10">
+                <div class="w-full flex flex-wrap items-center justify-between gap-3 relative z-10">
                   <span class="text-xs text-slate-500 font-medium">Mostrando {{ svc.auditLogs().length }} registros</span>
-                  <div class="flex gap-3">
-                    <button (click)="exportarExcel()" class="px-4 py-2 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 border border-emerald-500/20 font-bold rounded-2xl active:scale-95 transition-all flex items-center gap-2 text-xs">
-                      📊 Exportar Excel
+                  <div class="flex flex-wrap gap-3">
+                    <button (click)="verificarHashChain()" class="px-4 py-2 bg-indigo-600/15 hover:bg-indigo-600/25 text-indigo-300 border border-indigo-500/30 font-bold rounded-2xl active:scale-95 transition-all flex items-center gap-2 text-xs cursor-pointer">
+                      <span class="material-symbols-outlined text-base">verified_user</span>
+                      Verificar Hash-Chain (SHA-256)
                     </button>
-                    <button (click)="exportarPDF()" class="px-4 py-2 bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-500/20 font-bold rounded-2xl active:scale-95 transition-all flex items-center gap-2 text-xs">
-                      📄 Exportar PDF
+                    <button (click)="exportarExcel()" class="px-4 py-2 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 border border-emerald-500/20 font-bold rounded-2xl active:scale-95 transition-all flex items-center gap-2 text-xs cursor-pointer">
+                      <span class="material-symbols-outlined text-base">table_view</span>
+                      Exportar Excel
+                    </button>
+                    <button (click)="exportarPDF()" class="px-4 py-2 bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-500/20 font-bold rounded-2xl active:scale-95 transition-all flex items-center gap-2 text-xs cursor-pointer">
+                      <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+                      Exportar PDF
                     </button>
                   </div>
                 </div>
+                @if (auditChainResult(); as acr) {
+                  <div class="w-full p-3.5 rounded-2xl border text-xs flex items-center justify-between relative z-10"
+                       [class]="acr.valid ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-red-500/10 border-red-500/30 text-red-300'">
+                    <span class="flex items-center gap-2">
+                      <span class="material-symbols-outlined text-base">{{ acr.valid ? 'verified' : 'gpp_bad' }}</span>
+                      <span><strong>{{ acr.valid ? 'CADENA INTACTA' : 'RUPTURA DETECTADA' }}:</strong> {{ acr.message }} ({{ acr.totalBlocks }} bloques verificados)</span>
+                    </span>
+                    <button (click)="auditChainResult.set(null)" class="opacity-70 hover:opacity-100 cursor-pointer">
+                      <span class="material-symbols-outlined text-sm align-middle">close</span>
+                    </button>
+                  </div>
+                }
               </div>
  
               <!-- AUDIT LOG LIST -->
@@ -555,6 +574,11 @@ import { TensorflowDashboardComponent } from './tensorflow-dashboard.component';
           <!-- SECTION: FORMULARIOS -->
           @if (seccionActiva() === 'formularios') {
             <app-form-builder></app-form-builder>
+          }
+
+          <!-- SECTION: SUSCRIPCIÓN SaaS STRIPE -->
+          @if (seccionActiva() === 'suscripcion') {
+            <app-billing-subscription></app-billing-subscription>
           }
         </div>
 
@@ -917,7 +941,8 @@ import { TensorflowDashboardComponent } from './tensorflow-dashboard.component';
 })
 export class AdminComponent implements OnInit {
   private sanitizer = inject(DomSanitizer);
-  seccionActiva = signal<'monitor' | 'tenants' | 'usuarios' | 'audit' | 'cargos' | 'departamentos' | 'formularios' | 'clientes' | 'analytics' | 'tensorflow'>('monitor');
+  seccionActiva = signal<'monitor' | 'tenants' | 'usuarios' | 'audit' | 'cargos' | 'departamentos' | 'formularios' | 'clientes' | 'analytics' | 'tensorflow' | 'suscripcion'>('monitor');
+  auditChainResult = signal<any>(null);
   
   getSafeIcon(svg: string): SafeHtml {
     return this.sanitizer.bypassSecurityTrustHtml(svg);
@@ -933,6 +958,7 @@ export class AdminComponent implements OnInit {
     { key: 'cargos', label: 'Cargos', svg: 'M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16 M2 21h20' },
     { key: 'tenants', label: 'Empresa', svg: 'M3 21h18M3 7V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2M3 7l9 6 9-6M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7' },
     { key: 'clientes', label: 'Clientes', svg: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2 M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M23 21v-2a4 4 0 0 0-3-3.87' },
+    { key: 'suscripcion', label: 'Suscripción & Planes', svg: 'M2 7h20v14H2z M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16' },
     { key: 'audit', label: 'Auditoría', svg: 'M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z M12 6v6l4 2' }
   ];
 
@@ -1026,10 +1052,10 @@ export class AdminComponent implements OnInit {
     this.svc.cargarTenants().subscribe();
     
     this.route.queryParams.subscribe(params => {
-      console.log('🔍 AdminComponent: QueryParams detectados:', params);
+      console.log('AdminComponent: QueryParams detectados:', params);
       const tab = params['tab'];
-      if (tab && ['monitor', 'analytics', 'tensorflow', 'tenants', 'usuarios', 'audit', 'cargos', 'departamentos', 'formularios', 'clientes'].includes(tab)) {
-        console.log('🎯 AdminComponent: Cambiando a pestaña:', tab);
+      if (tab && ['monitor', 'analytics', 'tensorflow', 'tenants', 'usuarios', 'audit', 'cargos', 'departamentos', 'formularios', 'clientes', 'suscripcion'].includes(tab)) {
+        console.log('AdminComponent: Cambiando a pestaña:', tab);
         this.seccionActiva.set(tab as any);
         this.refreshData();
       }
@@ -1173,6 +1199,15 @@ export class AdminComponent implements OnInit {
     return params;
   }
 
+  verificarHashChain() {
+    const user = this.auth.usuario();
+    if (!user?.tenantId) return;
+    this.svc.verificarIntegridadAuditChain(user.tenantId).subscribe({
+      next: (res) => this.auditChainResult.set(res),
+      error: (err) => this.auditChainResult.set({ valid: false, message: err.error?.message || 'Error verificando cadena SHA-256.' }),
+    });
+  }
+
   getTitulo(): string {
     const map: any = { 
       tenants: 'Perfil de Empresa', 
@@ -1183,7 +1218,8 @@ export class AdminComponent implements OnInit {
       formularios: 'Repositorio de Formularios',
       monitor: 'Monitor de Procesos',
       analytics: 'Analytics y Predicciones ML',
-      clientes: 'Base de Datos de Clientes'
+      clientes: 'Base de Datos de Clientes',
+      suscripcion: 'Suscripción SaaS & Facturación Stripe'
     };
     return map[this.seccionActiva()] || 'Panel de Control';
   }
@@ -1198,7 +1234,8 @@ export class AdminComponent implements OnInit {
       formularios: 'Biblioteca de estructuras de datos para procesos de negocio.',
       monitor: 'Vista en tiempo real del estado de los trámites y cuellos de botella.',
       analytics: 'Métricas, predicciones e insights de IA basados en datos históricos.',
-      clientes: 'Gestiona la información de contacto y legal de tus clientes.'
+      clientes: 'Gestiona la información de contacto y legal de tus clientes.',
+      suscripcion: 'Controla tus cuotas, cambia de plan y factura en USD o Bolivianos (BOB).'
     };
     return map[this.seccionActiva()] || 'Administración central de la plataforma.';
   }

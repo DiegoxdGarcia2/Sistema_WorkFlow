@@ -34,4 +34,12 @@ class AppConfig {
         ? _devWsUrlWeb
         : _devWsUrlMobile;
   }
+
+  /// URL del Microservicio de IA (FastAPI) para Visión IA / Voz
+  static String get aiServiceUrl {
+    if (useProd) return 'https://bpm-ai-microservice-238791343286.us-central1.run.app/api/ai';
+    return const bool.fromEnvironment('dart.library.html', defaultValue: false)
+        ? 'http://localhost:8000/api/ai'
+        : 'http://192.168.100.31:8000/api/ai';
+  }
 }

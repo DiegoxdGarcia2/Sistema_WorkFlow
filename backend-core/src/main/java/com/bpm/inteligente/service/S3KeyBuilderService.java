@@ -31,12 +31,12 @@ public class S3KeyBuilderService {
      */
     public String buildKey(Tramite tramite, String filename) {
         String tenantName = resolvetenantName(tramite.getTenantId());
-        String clienteName = resolveClienteName(tramite.getClienteId());
+        String clienteName = resolveClienteName(tramite);
         String politicaName = resolvePoliticaName(tramite.getPoliticaId());
         String tramiteLabel = resolveTramiteLabel(tramite);
 
         return String.format("tenants/%s/clientes/%s/politicas/%s/tramites/%s/%s",
-                sanitize(tenantName), sanitize(clienteName), sanitize(politicaName), sanitize(tramiteLabel), filename);
+                sanitize(tenantName), sanitize(clienteName), sanitize(politicaName), sanitize(tramiteLabel), sanitizeFilename(filename));
     }
 
     /**
@@ -47,7 +47,23 @@ public class S3KeyBuilderService {
         String tenantName = resolvetenantName(tenantId);
         String safeFolder = (folder != null && !folder.isBlank()) ? sanitize(folder) : "general";
         return String.format("tenants/%s/repositorio/%s/%s",
-                sanitize(tenantName), safeFolder, filename);
+                sanitize(tenantName), safeFolder, sanitizeFilename(filename));
+    }
+
+    /**
+     * Verifica si una clave S3 sigue la jerarquía organizada legible (sin UUIDs crudos ni rutas planas).
+     */
+    public boolean isCanonicalHumanKey(String key) {
+        if (key == null || key.isBlank() || !key.startsWith("tenants/")) {
+            return false;
+        }
+        if (key.matches("^tenants/[0-9a-fA-F-]{36}/.*")) {
+            return false;
+        }
+        if (key.contains("/client-cre-") || key.contains("/prerrequisitos_temporales/")) {
+            return false;
+        }
+        return true;
     }
 
     private String resolvetenantName(String tenantId) {
@@ -63,22 +79,37 @@ public class S3KeyBuilderService {
         }
     }
 
-    private String resolveClienteName(String clienteId) {
-        if (clienteId == null || clienteId.isEmpty())
-            return "sin-cliente";
-        try {
-            return clienteRepository.findById(clienteId)
-                    .map(c -> {
-                        String nombre = c.getNombre() != null ? c.getNombre() : "";
-                        String apellido = c.getApellido() != null ? c.getApellido() : "";
-                        String full = (nombre + " " + apellido).trim();
-                        return full.isEmpty() ? clienteId : full;
-                    })
-                    .orElse(clienteId);
-        } catch (Exception e) {
-            log.warn("No se pudo resolver nombre de cliente {}: {}", clienteId, e.getMessage());
-            return clienteId;
+    private String resolveClienteName(Tramite tramite) {
+        String clienteId = tramite.getClienteId();
+        if (clienteId != null && !clienteId.isEmpty()) {
+            try {
+                String resolved = clienteRepository.findById(clienteId)
+                        .map(c -> {
+                            String nombre = c.getNombre() != null ? c.getNombre() : "";
+                            String apellido = c.getApellido() != null ? c.getApellido() : "";
+                            return (nombre + " " + apellido).trim();
+                        })
+                        .orElse("");
+                if (!resolved.isEmpty()) {
+                    return resolved;
+                }
+            } catch (Exception e) {
+                log.warn("No se pudo resolver nombre de cliente {}: {}", clienteId, e.getMessage());
+            }
         }
+        if (tramite.getClienteNombre() != null && !tramite.getClienteNombre().isBlank()) {
+            return tramite.getClienteNombre().trim();
+        }
+        return (clienteId != null && !clienteId.isBlank()) ? clienteId : "sin-cliente";
+    }
+
+    private String sanitizeFilename(String filename) {
+        if (filename == null || filename.isBlank()) {
+            return "archivo";
+        }
+        return filename.trim()
+                .replaceAll("[\\\\/:*?\"<>|#%&{}\\[\\]@!$^`~]", "_")
+                .replaceAll("\\s+", " ");
     }
 
     private String resolvePoliticaName(String politicaId) {

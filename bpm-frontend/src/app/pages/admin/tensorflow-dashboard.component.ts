@@ -90,8 +90,9 @@ const AUTOENCODER_LAYERS: NeuronLayer[] = [
       <div class="flex gap-2 mb-8 p-1.5 rounded-2xl bg-slate-900/60 border border-white/5 w-fit">
         @for (tab of tabs; track tab.id) {
           <button (click)="activeTab.set(tab.id)"
-                  class="px-6 py-3 rounded-xl text-xs font-bold transition-all"
+                  class="px-6 py-3 rounded-xl text-xs font-bold transition-all inline-flex items-center gap-2 cursor-pointer"
                   [class]="activeTab() === tab.id ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/30' : 'text-slate-400 hover:text-white hover:bg-white/5'">
+            <span class="material-symbols-outlined text-base">{{ tab.icon }}</span>
             {{ tab.label }}
           </button>
         }
@@ -280,8 +281,9 @@ const AUTOENCODER_LAYERS: NeuronLayer[] = [
                 </div>
 
                 <button (click)="runPrediction()" [disabled]="predicting()"
-                        class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs font-black uppercase tracking-widest shadow-xl shadow-indigo-500/30 hover:shadow-indigo-500/50 transition-all active:scale-[0.98] disabled:opacity-50">
-                  {{ predicting() ? 'Inferencia en curso...' : '⚡ Ejecutar Inferencia TensorFlow' }}
+                        class="w-full py-4 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 text-white text-xs font-black uppercase tracking-widest shadow-xl shadow-indigo-500/30 hover:shadow-indigo-500/50 transition-all active:scale-[0.98] disabled:opacity-50 inline-flex items-center justify-center gap-2 cursor-pointer">
+                  <span class="material-symbols-outlined text-base">bolt</span>
+                  {{ predicting() ? 'Inferencia en curso...' : 'Ejecutar Inferencia TensorFlow' }}
                 </button>
               </div>
             </div>
@@ -295,7 +297,7 @@ const AUTOENCODER_LAYERS: NeuronLayer[] = [
                   
                   @if (prediction()!.isAnomalo) {
                     <div class="mb-6 p-3 rounded-xl bg-red-500/10 border border-red-500/30 flex items-center gap-3">
-                      <span class="text-red-500 text-xl">⚠️</span>
+                      <span class="material-symbols-outlined text-red-500 text-xl">warning</span>
                       <span class="text-xs font-black text-red-400 uppercase tracking-widest">Anomalía Detectada por el Autoencoder</span>
                     </div>
                   }
@@ -359,7 +361,7 @@ const AUTOENCODER_LAYERS: NeuronLayer[] = [
                 </div>
               } @else {
                 <div class="p-16 rounded-[2rem] bg-slate-900/40 border border-white/5 text-center">
-                  <div class="text-5xl opacity-20 mb-4">🧠</div>
+                  <span class="material-symbols-outlined text-5xl opacity-20 mb-4 block">psychology</span>
                   <p class="text-slate-400 font-medium">Ajusta los parámetros y presiona "Ejecutar Inferencia" para ver la predicción del modelo.</p>
                 </div>
               }
@@ -394,7 +396,10 @@ const AUTOENCODER_LAYERS: NeuronLayer[] = [
                   <span class="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
                   <span>Entrenando modelos...</span>
                 } @else {
-                  <span>⚡ Iniciar Re-entrenamiento</span>
+                  <span class="inline-flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-base">bolt</span>
+                    Iniciar Re-entrenamiento
+                  </span>
                 }
               </button>
 
@@ -461,10 +466,10 @@ export class TensorflowDashboardComponent implements OnInit {
   trainingMetrics = signal<any | null>(null);
 
   tabs = [
-    { id: 'multioutput' as const, label: '🧬 Modelo Multi-Output' },
-    { id: 'autoencoder' as const, label: '🔍 Autoencoder' },
-    { id: 'simulator' as const, label: '⚡ Simulador en Vivo' },
-    { id: 'training' as const, label: '⚙️ Entrenamiento de Modelos' }
+    { id: 'multioutput' as const, icon: 'hub', label: 'Modelo Multi-Output' },
+    { id: 'autoencoder' as const, icon: 'troubleshoot', label: 'Autoencoder' },
+    { id: 'simulator' as const, icon: 'bolt', label: 'Simulador en Vivo' },
+    { id: 'training' as const, icon: 'settings', label: 'Entrenamiento de Modelos' }
   ];
 
   dayNames = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -639,9 +644,9 @@ export class TensorflowDashboardComponent implements OnInit {
     this.trainingState.set('training');
     this.trainingLog.set([
       '=== INICIANDO RE-ENTRENAMIENTO DE MODELOS TENSORFLOW ===',
-      '🔄 Conectando con MongoDB...',
-      '📥 Extrayendo registros de tramites y actividades...',
-      '🛠️ Ejecutando pipeline de preprocesamiento y codificación...'
+      '[SYNC] Conectando con MongoDB...',
+      '[DATA] Extrayendo registros de tramites y actividades...',
+      '[PREP] Ejecutando pipeline de preprocesamiento y codificación...'
     ]);
 
     this.tfService.train().subscribe({
@@ -650,16 +655,16 @@ export class TensorflowDashboardComponent implements OnInit {
         this.trainingMetrics.set(res.metrics);
         this.trainingLog.update(log => [
           ...log,
-          '✅ Conexión con MongoDB establecida.',
-          '✅ Datos extraídos correctamente de colecciones.',
-          '🔄 Inicializando entrenamiento de Keras routing & autoencoder...',
-          '🔄 Ajustando pesos de redes profundas (Dense + Dropout)...',
-          '✅ Entrenamiento finalizado con éxito.',
-          '🔄 Serializando modelos Keras...',
-          '🔄 Convirtiendo modelos Keras a ONNX format...',
-          '✅ Modelos ONNX generados correctamente.',
-          '✅ Hot-reload de ONNX Runtime completado en memoria.',
-          '🏆 Proceso terminado exitosamente.'
+          '[OK] Conexión con MongoDB establecida.',
+          '[OK] Datos extraídos correctamente de colecciones.',
+          '[SYNC] Inicializando entrenamiento de Keras routing & autoencoder...',
+          '[SYNC] Ajustando pesos de redes profundas (Dense + Dropout)...',
+          '[OK] Entrenamiento finalizado con éxito.',
+          '[SYNC] Serializando modelos Keras...',
+          '[SYNC] Convirtiendo modelos Keras a ONNX format...',
+          '[OK] Modelos ONNX generados correctamente.',
+          '[OK] Hot-reload de ONNX Runtime completado en memoria.',
+          '[DONE] Proceso terminado exitosamente.'
         ]);
       },
       error: (err) => {
@@ -667,9 +672,9 @@ export class TensorflowDashboardComponent implements OnInit {
         this.trainingState.set('error');
         this.trainingLog.update(log => [
           ...log,
-          '❌ Error detectado durante el entrenamiento.',
+          '[ERROR] Error detectado durante el entrenamiento.',
           `Detalle del fallo: ${err.message || 'Error del microservicio AI'}`,
-          '⚠️ Se mantendrán cargados los últimos ONNX válidos en memoria.'
+          '[WARN] Se mantendrán cargados los últimos ONNX válidos en memoria.'
         ]);
       }
     });

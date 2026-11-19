@@ -83,6 +83,18 @@ export class MlAnalysisService {
     return this.http.post<SimulationResult>(`${this.apiUrl}/simulate`, { politica, instances });
   }
 
+  simulateWhatIf(politicaPropuesta: PoliticaDTO, politicaBaselineId?: string, instances: number = 500): Observable<any> {
+    return this.http.post<any>(`${this.apiUrl}/what-if`, { politicaPropuesta, politicaBaselineId, instances });
+  }
+
+  getHeatmap(politicaId: string): Observable<any> {
+    return this.http.get<any>(`${this.apiUrl}/heatmap/${politicaId}`);
+  }
+
+  generateWorkflowFromPdf(formData: FormData): Observable<any> {
+    return this.http.post<any>(`${environment.aiServiceUrl}/workflow/from-pdf`, formData);
+  }
+
   getInsights(politicaId?: string): Observable<InsightsResult> {
     const params = politicaId ? `?politicaId=${politicaId}` : '';
     return this.http.get<InsightsResult>(`${this.apiUrl}/insights${params}`);

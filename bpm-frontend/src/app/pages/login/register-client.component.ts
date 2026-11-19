@@ -18,8 +18,8 @@ import { AuthService } from '../../services/auth.service';
 
       <div class="w-full max-w-md relative z-10 animate-fade-in">
         <div class="text-center mb-10">
-          <div class="w-20 h-20 mx-auto bg-gradient-to-br from-indigo-500 to-sky-500 rounded-3xl flex items-center justify-center text-3xl shadow-2xl shadow-indigo-500/20 mb-6 rotate-3 hover:rotate-0 transition-transform duration-500">
-            ⚡
+          <div class="w-20 h-20 mx-auto bg-gradient-to-br from-indigo-500 to-sky-500 rounded-3xl flex items-center justify-center text-white shadow-2xl shadow-indigo-500/20 mb-6 rotate-3 hover:rotate-0 transition-transform duration-500">
+            <span class="material-symbols-outlined text-4xl">bolt</span>
           </div>
           <h1 class="text-3xl font-bold text-white tracking-tight mb-2">Portal del Cliente</h1>
           <p class="text-slate-400 text-sm">Regístrate para ver y gestionar tus trámites</p>
@@ -28,13 +28,13 @@ import { AuthService } from '../../services/auth.service';
         <div class="glass p-8 rounded-3xl border border-slate-800 shadow-2xl">
           @if (errorMsg) {
             <div class="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-center gap-3 animate-shake">
-              <span>⚠️</span> {{ errorMsg }}
+              <span class="material-symbols-outlined text-base">warning</span> {{ errorMsg }}
             </div>
           }
 
           @if (successMsg) {
             <div class="mb-6 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs flex items-center gap-3">
-              <span>✅</span> {{ successMsg }}
+              <span class="material-symbols-outlined text-base">check_circle</span> {{ successMsg }}
             </div>
           }
 
@@ -42,7 +42,7 @@ import { AuthService } from '../../services/auth.service';
             <div>
               <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-2 ml-1">Documento de Identidad (CI)</label>
               <div class="relative">
-                <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">🪪</span>
+                <span class="material-symbols-outlined text-lg absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">badge</span>
                 <input [(ngModel)]="ci" name="ci" type="text" required
                        class="w-full pl-11 pr-4 py-3.5 rounded-2xl bg-slate-800/50 border border-slate-700 text-slate-200 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-600"
                        placeholder="Tu CI registrado">
@@ -52,7 +52,7 @@ import { AuthService } from '../../services/auth.service';
             <div>
               <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-2 ml-1">Correo Electrónico</label>
               <div class="relative">
-                <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">📧</span>
+                <span class="material-symbols-outlined text-lg absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">mail</span>
                 <input [(ngModel)]="email" name="email" type="email" required
                        class="w-full pl-11 pr-4 py-3.5 rounded-2xl bg-slate-800/50 border border-slate-700 text-slate-200 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-600"
                        placeholder="ejemplo@correo.com">
@@ -62,7 +62,7 @@ import { AuthService } from '../../services/auth.service';
             <div>
               <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-2 ml-1">Nueva Contraseña</label>
               <div class="relative">
-                <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">🔒</span>
+                <span class="material-symbols-outlined text-lg absolute left-4 top-1/2 -translate-y-1/2 text-slate-500">lock</span>
                 <input [(ngModel)]="password" name="password" type="password" required
                        class="w-full pl-11 pr-4 py-3.5 rounded-2xl bg-slate-800/50 border border-slate-700 text-slate-200 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-600"
                        placeholder="••••••••">

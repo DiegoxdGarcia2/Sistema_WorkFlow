@@ -12,8 +12,8 @@ import { AuthService } from '../../services/auth.service';
     <div class="min-h-screen bg-slate-950 flex items-center justify-center p-4">
       <div class="w-full max-w-md">
         <div class="text-center mb-8">
-          <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-emerald-500 to-green-500 flex items-center justify-center shadow-2xl shadow-emerald-500/30 mb-4">
-            <span class="text-white text-3xl font-bold">🏢</span>
+          <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-emerald-500 to-green-500 flex items-center justify-center shadow-2xl shadow-emerald-500/30 mb-4 text-white">
+            <span class="material-symbols-outlined text-3xl">domain</span>
           </div>
           <h1 class="text-2xl font-bold tracking-tight text-white">Registra tu Empresa</h1>
           <p class="text-sm text-slate-500 mt-1">Crea tu workspace BPM en segundos</p>
@@ -45,8 +45,25 @@ import { AuthService } from '../../services/auth.service';
                 <input [(ngModel)]="password" [type]="showPwd ? 'text' : 'password'" placeholder="Mínimo 6 caracteres" autocomplete="new-password"
                        class="w-full px-4 py-3 pr-12 rounded-xl bg-slate-800 border border-slate-700 text-sm text-slate-200 placeholder-slate-500 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none transition-all">
                 <button type="button" (click)="showPwd = !showPwd"
-                        class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors">
-                  {{ showPwd ? '🙈' : '👁️' }}
+                        class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors cursor-pointer">
+                  <span class="material-symbols-outlined text-lg">{{ showPwd ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-400 mb-1.5">Moneda de Facturación Preferida</label>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" (click)="monedaPreferida = 'USD'"
+                        class="py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1.5"
+                        [class]="monedaPreferida === 'USD' ? 'bg-indigo-600 border-indigo-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-400'">
+                  <span class="material-symbols-outlined text-sm">public</span>
+                  USD ($) Internacional
+                </button>
+                <button type="button" (click)="monedaPreferida = 'BOB'"
+                        class="py-2.5 rounded-xl border text-xs font-bold transition-all cursor-pointer inline-flex items-center justify-center gap-1.5"
+                        [class]="monedaPreferida === 'BOB' ? 'bg-emerald-600 border-emerald-500 text-white' : 'bg-slate-800 border-slate-700 text-slate-400'">
+                  <span class="material-symbols-outlined text-sm">payments</span>
+                  BOB (Bs.) Bolivia
                 </button>
               </div>
             </div>
@@ -70,6 +87,7 @@ export class RegisterTenantComponent {
   nombreAdmin = '';
   email = '';
   password = '';
+  monedaPreferida: 'USD' | 'BOB' = 'USD';
   error = '';
   cargando = false;
   showPwd = false;
@@ -82,8 +100,9 @@ export class RegisterTenantComponent {
     this.auth.registroEmpresa({
       nombreEmpresa: this.nombreEmpresa, nombreAdmin: this.nombreAdmin,
       email: this.email, password: this.password,
+      monedaPreferida: this.monedaPreferida,
     }).subscribe({
-      next: () => this.router.navigate(['/admin']),
+      next: () => this.router.navigate(['/admin'], { queryParams: { tab: 'suscripcion' } }),
       error: (err) => { this.error = err.error?.message || 'Error al registrar.'; this.cargando = false; },
     });
   }

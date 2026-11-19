@@ -13,7 +13,7 @@ import Highlight from '@tiptap/extension-highlight';
 import FontFamily from '@tiptap/extension-font-family';
 import CharacterCount from '@tiptap/extension-character-count';
 import * as Y from 'yjs';
-import { Subscription } from 'rxjs';
+import { Subscription, firstValueFrom } from 'rxjs';
 import { ColaboracionService, ColaboradorDTO, SocketMessageDTO } from '../../services/colaboracion.service';
 import { YjsStompProvider } from '../../services/yjs-stomp-provider';
 import { OfflineStorageService } from '../../services/offline-storage.service';
@@ -359,20 +359,20 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
     // 1. Guardar en Dexie local para respaldo offline
     await this.offlineDb.saveDraft(tramiteId, html, yjsBase64);
 
-    // 2. Si estamos online, persistir en la base de datos central
+    // 2. Si estamos online, persistir en la base de datos central (+ respaldo en S3)
     if (this.onlineSvc.isOnline()) {
       this.guardando.set(true);
-      this.draftSvc.saveDraft(tramiteId, html, yjsBase64, this.nombreBorrador()).subscribe({
-        next: (res) => {
-          this.borradorBackend = res;
-          this.guardando.set(false);
-        },
-        error: (err) => {
-          console.error('Error al guardar borrador en servidor', err);
-          this.tieneCambiosPendientes = true; // Volver a habilitar en fallo
-          this.guardando.set(false);
-        }
-      });
+      try {
+        const res = await firstValueFrom(
+          this.draftSvc.saveDraft(tramiteId, html, yjsBase64, this.nombreBorrador())
+        );
+        this.borradorBackend = res;
+        this.guardando.set(false);
+      } catch (err) {
+        console.error('Error al guardar borrador en servidor', err);
+        this.tieneCambiosPendientes = true; // Volver a habilitar en fallo
+        this.guardando.set(false);
+      }
     }
   }
 
@@ -594,13 +594,13 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
     this.guardarProgreso();
   }
 
-  publicarAS3() {
+  async publicarAS3() {
     if (this.readOnly()) return;
     this.cargando.set(true);
     
-    // Primero nos aseguramos de guardar los últimos cambios
+    // Primero nos aseguramos de guardar los últimos cambios antes de compilar PDF en S3
     this.tieneCambiosPendientes = true;
-    this.guardarProgreso();
+    await this.guardarProgreso();
 
     this.draftSvc.publicarAS3(this.tramiteId()).subscribe({
       next: (res) => {

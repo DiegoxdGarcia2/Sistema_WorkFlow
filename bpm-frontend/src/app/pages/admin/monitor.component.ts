@@ -170,7 +170,7 @@ import { OnlyOfficeService } from '../../services/onlyoffice.service';
                 </div>
               } @else if (timeline().length === 0) {
                 <div class="py-20 text-center">
-                  <div class="text-4xl mb-4 opacity-20">🔍</div>
+                  <span class="material-symbols-outlined text-5xl opacity-20 mb-4 block">search</span>
                   <p class="text-slate-500 font-medium">No se encontraron registros de auditoría.</p>
                   <p class="text-slate-600 text-[10px] uppercase tracking-widest mt-2">Es posible que el proceso acabe de iniciar.</p>
                 </div>
@@ -370,14 +370,14 @@ export class MonitorComponent implements OnInit {
         try {
           const tl = data?.timeline || [];
           this.timeline.set(tl);
-          console.log('✅ Historial cargado:', tl.length, 'pasos');
+          console.log('Historial cargado:', tl.length, 'pasos');
         } catch (err) {
-          console.error('❌ Error procesando timeline:', err);
+          console.error('Error procesando timeline:', err);
           this.timeline.set([]);
         }
       },
       error: (err) => {
-        console.error('❌ Error de red al obtener tracking:', err);
+        console.error('Error de red al obtener tracking:', err);
         this.timeline.set([]);
       }
     });
@@ -432,12 +432,12 @@ export class MonitorComponent implements OnInit {
     this.adminSvc.cancelarTramite(id).subscribe({
       next: () => {
         this.cancelingId.set(null);
-        this.mostrarToast('✅ Proceso cancelado exitosamente');
+        this.mostrarToast('Proceso cancelado exitosamente');
         this.cargarDatos();
       },
       error: (err) => {
         this.cancelingId.set(null);
-        console.error('❌ Error al cancelar:', err);
+        console.error('Error al cancelar:', err);
         alert('Error al cancelar: ' + (err.status || 'Error de conexión'));
       }
     });

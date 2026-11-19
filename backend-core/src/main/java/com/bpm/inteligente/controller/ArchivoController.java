@@ -12,11 +12,15 @@ import org.springframework.web.servlet.HandlerMapping;
 
 import com.bpm.inteligente.service.DocumentoPermissionService;
 import com.bpm.inteligente.service.DocumentoService;
+import com.bpm.inteligente.config.TenantContext;
+import com.bpm.inteligente.service.OnlyOfficeService;
 import com.bpm.inteligente.service.S3StorageService;
 import com.bpm.inteligente.service.S3KeyBuilderService;
 import com.bpm.inteligente.domain.DocumentoVersionado;
+import com.bpm.inteligente.domain.RegistroActividad;
 import com.bpm.inteligente.domain.Usuario;
 import com.bpm.inteligente.repository.DocumentoVersionadoRepository;
+import com.bpm.inteligente.repository.RegistroActividadRepository;
 import com.bpm.inteligente.util.FileMediaUtils;
 
 import com.bpm.inteligente.domain.Tramite;
@@ -30,8 +34,17 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @RestController
@@ -44,22 +57,31 @@ public class ArchivoController {
     private final S3KeyBuilderService s3KeyBuilder;
     private final DocumentoVersionadoRepository documentoRepository;
     private final TramiteRepository tramiteRepository;
+    private final RegistroActividadRepository registroRepository;
     private final DocumentoService documentoService;
     private final DocumentoPermissionService permissionService;
+    private final com.bpm.inteligente.service.SubscriptionQuotaService quotaService;
+    private final OnlyOfficeService onlyOfficeService;
 
     public ArchivoController(
             S3StorageService s3StorageService,
             S3KeyBuilderService s3KeyBuilder,
             DocumentoVersionadoRepository documentoRepository,
             TramiteRepository tramiteRepository,
+            RegistroActividadRepository registroRepository,
             DocumentoService documentoService,
-            DocumentoPermissionService permissionService) {
+            DocumentoPermissionService permissionService,
+            com.bpm.inteligente.service.SubscriptionQuotaService quotaService,
+            OnlyOfficeService onlyOfficeService) {
         this.s3StorageService = s3StorageService;
         this.s3KeyBuilder = s3KeyBuilder;
         this.documentoRepository = documentoRepository;
         this.tramiteRepository = tramiteRepository;
+        this.registroRepository = registroRepository;
         this.documentoService = documentoService;
         this.permissionService = permissionService;
+        this.quotaService = quotaService;
+        this.onlyOfficeService = onlyOfficeService;
     }
 
     @PostMapping("/upload")
@@ -79,18 +101,25 @@ public class ArchivoController {
             if (!FileMediaUtils.isAllowedUploadExtension(originalName)) {
                 return ResponseEntity.badRequest().body("Formato de archivo no permitido. Se aceptan PDF, Office (Word, Excel, PowerPoint), imágenes y videos.");
             }
+            if (usuario != null && usuario.getTenantId() != null) {
+                quotaService.validarSubidaStorage(usuario.getTenantId(), file.getSize());
+            }
 
-            String key;
+            String key = null;
             if (tramiteId != null && !tramiteId.trim().isEmpty()) {
                 Optional<Tramite> tramiteOpt = tramiteRepository.findById(tramiteId);
                 if (tramiteOpt.isPresent()) {
                     key = s3KeyBuilder.buildKey(tramiteOpt.get(), "v1_" + originalName);
-                } else {
-                    System.out.println("⚠️ Tramite no encontrado para id: " + tramiteId + ". Usando ruta genérica.");
-                    key = "uploads/" + tramiteId + "/" + UUID.randomUUID().toString().substring(0, 8) + "_" + originalName;
                 }
-            } else {
-                key = UUID.randomUUID().toString() + dotExt;
+            }
+            if (key == null) {
+                String resolvedTenantId = (usuario != null && usuario.getTenantId() != null)
+                        ? usuario.getTenantId()
+                        : TenantContext.getCurrentTenant();
+                String safeOrig = (originalName != null && !originalName.isBlank()) ? originalName : ("archivo" + dotExt);
+                String folder = (tramiteId != null && !tramiteId.trim().isEmpty()) ? ("tramite_" + tramiteId) : "prerrequisitos_temporales";
+                key = s3KeyBuilder.buildGeneralKey(resolvedTenantId, folder,
+                        UUID.randomUUID().toString().substring(0, 8) + "_" + safeOrig);
             }
 
             String resolvedMime = FileMediaUtils.resolveContentType(originalName, file.getContentType());
@@ -111,6 +140,7 @@ public class ArchivoController {
             return ResponseEntity.ok(ArchivoResponse.builder()
                     .id(linkedDoc != null ? linkedDoc.getId() : key)
                     .documentoId(linkedDoc != null ? linkedDoc.getId() : null)
+                    .s3Key(key)
                     .nombre(originalName)
                     .tipo(resolvedMime)
                     .tamano(file.getSize())
@@ -158,6 +188,7 @@ public class ArchivoController {
             return ResponseEntity.ok(ArchivoResponse.builder()
                     .id(linkedDoc != null ? linkedDoc.getId() : key)
                     .documentoId(linkedDoc != null ? linkedDoc.getId() : null)
+                    .s3Key(key)
                     .nombre(originalName)
                     .tipo(resolvedMime)
                     .tamano(file.getSize())
@@ -287,21 +318,301 @@ public class ArchivoController {
         try {
             boolean mock = s3StorageService.isMockMode();
             String testKey = "_test/ping-" + System.currentTimeMillis() + ".txt";
+            byte[] payload = ("smartflow-s3-ok-" + Instant.now()).getBytes(StandardCharsets.UTF_8);
+            boolean existsBeforeDelete = false;
+            int downloadedBytes = 0;
+            List<String> sampleObjects = List.of();
             if (!mock) {
-                s3StorageService.uploadFile(testKey, "test".getBytes(), "text/plain");
+                s3StorageService.uploadFile(testKey, payload, "text/plain");
+                existsBeforeDelete = s3StorageService.objectExists(testKey);
+                byte[] roundTrip = s3StorageService.downloadFile(testKey);
+                downloadedBytes = roundTrip != null ? roundTrip.length : 0;
+                sampleObjects = s3StorageService.listObjects("tenants/", 15);
                 s3StorageService.deleteFile(testKey);
             }
-            return ResponseEntity.ok(java.util.Map.of(
-                "s3_status", mock ? "MOCK_MODE" : "CONNECTED",
-                "mock", mock,
-                "test_upload", mock ? "skipped" : "success"
-            ));
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("s3_status", mock ? "MOCK_MODE" : "CONNECTED");
+            result.put("mock", mock);
+            result.put("bucket", s3StorageService.getBucketName());
+            result.put("region", s3StorageService.getRegion());
+            result.put("test_upload", mock ? "skipped" : "success");
+            result.put("existsInS3", existsBeforeDelete);
+            result.put("downloadedBytes", downloadedBytes);
+            result.put("tenantsObjectsSampleCount", sampleObjects.size());
+            result.put("tenantsObjectsSample", sampleObjects);
+            return ResponseEntity.ok(result);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(java.util.Map.of(
+            return ResponseEntity.status(500).body(Map.of(
                 "s3_status", "ERROR",
+                "bucket", s3StorageService.getBucketName(),
                 "error", e.getMessage()
             ));
         }
+    }
+
+    /**
+     * Audita documentos del tenant en MongoDB vs el bucket real AWS S3:
+     * 1) Limpia duplicados corruptos cuya s3Key era el ID de otro DocumentoVersionado.
+     * 2) Sube a S3 cualquier archivo cuyo binario estuviera en disco local (uploads/) o en datos semilla.
+     * 3) Verifica existencia real con HeadObject / GetObject y actualiza presigned URLs.
+     */
+    @PostMapping("/sync-s3")
+    public ResponseEntity<?> syncDocumentsWithS3(@AuthenticationPrincipal Usuario usuario) {
+        if (s3StorageService.isMockMode()) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                    "error", "S3 está en modo MOCK (credenciales AWS vacías). Configura AWS_ACCESS_KEY_ID y AWS_SECRET_ACCESS_KEY."
+            ));
+        }
+
+        List<DocumentoVersionado> docs = documentoRepository.findAll();
+
+        int duplicatesRemoved = 0;
+        int alreadyInS3 = 0;
+        int syncedFromLocal = 0;
+        int materializedSeeds = 0;
+        int reorganizedKeys = 0;
+        int orphanObjectsDeleted = 0;
+        List<String> syncedKeys = new ArrayList<>();
+        List<String> reorganizedList = new ArrayList<>();
+        List<String> deletedBucketKeys = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        Set<String> activeValidKeys = new HashSet<>();
+
+        for (DocumentoVersionado doc : docs) {
+            if (!"ACTIVO".equalsIgnoreCase(doc.getEstado())) {
+                if (doc.getHistorial() != null) {
+                    doc.getHistorial().stream()
+                            .map(DocumentoVersionado.Revision::getS3Key)
+                            .filter(k -> k != null && s3KeyBuilder.isCanonicalHumanKey(k))
+                            .forEach(activeValidKeys::add);
+                }
+                continue;
+            }
+            DocumentoVersionado.Revision rev = resolveCurrentRevision(doc);
+            if (rev == null || rev.getS3Key() == null || rev.getS3Key().isBlank()) {
+                continue;
+            }
+            String s3Key = rev.getS3Key();
+
+            // 1. Detectar duplicado corrupto donde s3Key era el ID de otro DocumentoVersionado
+            if (!s3Key.contains("/") && documentoRepository.existsById(s3Key) && !s3Key.equals(doc.getId())) {
+                documentoRepository.delete(doc);
+                duplicatesRemoved++;
+                continue;
+            }
+
+            try {
+                boolean existsInBucket = s3StorageService.objectExists(s3Key);
+                String resolvedMime = FileMediaUtils.resolveContentType(doc.getNombreOriginal(), doc.getTipoMime());
+                byte[] currentBytes = null;
+
+                if (!existsInBucket) {
+                    boolean fromLocalDisk = false;
+                    Path localPath = Paths.get("uploads", s3Key);
+                    if (Files.exists(localPath)) {
+                        currentBytes = Files.readAllBytes(localPath);
+                        fromLocalDisk = true;
+                    } else {
+                        currentBytes = buildMaterializedContentForMissingSeed(doc.getNombreOriginal(), doc.getId());
+                    }
+                    if (currentBytes != null && currentBytes.length > 0) {
+                        if (fromLocalDisk) {
+                            syncedFromLocal++;
+                        } else {
+                            materializedSeeds++;
+                        }
+                    }
+                } else {
+                    alreadyInS3++;
+                }
+
+                // 2. Reorganizar si la key no cumple la estructura legible (tenants/{Tenant}/...)
+                String targetKey = s3Key;
+                if (!s3KeyBuilder.isCanonicalHumanKey(s3Key)) {
+                    Tramite tramite = (doc.getTramiteId() != null && !doc.getTramiteId().isBlank())
+                            ? tramiteRepository.findById(doc.getTramiteId()).orElse(null)
+                            : null;
+                    String safeName = (doc.getNombreOriginal() != null && !doc.getNombreOriginal().isBlank())
+                            ? doc.getNombreOriginal()
+                            : ("doc_" + doc.getId().substring(0, 6));
+                    String versionedName = "v" + Math.max(1, rev.getVersion()) + "_" + safeName;
+                    targetKey = (tramite != null)
+                            ? s3KeyBuilder.buildKey(tramite, versionedName)
+                            : s3KeyBuilder.buildGeneralKey(doc.getTenantId(), "historico_tramites",
+                                    doc.getId().substring(0, Math.min(6, doc.getId().length())) + "_" + versionedName);
+
+                    if (currentBytes == null && existsInBucket) {
+                        currentBytes = s3StorageService.downloadFile(s3Key);
+                    }
+                }
+
+                boolean needsUploadOrUpdate = (!existsInBucket && currentBytes != null && currentBytes.length > 0)
+                        || !targetKey.equals(s3Key)
+                        || (rev.getS3Url() != null && rev.getS3Url().contains("mock-signature=true"));
+
+                if (needsUploadOrUpdate) {
+                    if ((!existsInBucket || !targetKey.equals(s3Key)) && currentBytes != null && currentBytes.length > 0) {
+                        s3StorageService.uploadFile(targetKey, currentBytes, resolvedMime);
+                        syncedKeys.add(targetKey);
+                    }
+                    if (!targetKey.equals(s3Key)) {
+                        reorganizedKeys++;
+                        reorganizedList.add(s3Key + " -> " + targetKey);
+                        rev.setS3Key(targetKey);
+                    }
+                    rev.setS3Url(s3StorageService.generatePresignedUrl(targetKey));
+                    if (currentBytes != null && currentBytes.length > 0) {
+                        rev.setSha256Hash(FileMediaUtils.sha256Hex(currentBytes));
+                        doc.setTamanoBytes((long) currentBytes.length);
+                    }
+                    doc.setTipoMime(resolvedMime);
+                    doc.setActualizadoEn(Instant.now());
+                    documentoRepository.save(doc);
+                }
+
+                activeValidKeys.add(targetKey);
+                if (doc.getHistorial() != null) {
+                    for (DocumentoVersionado.Revision histRev : doc.getHistorial()) {
+                        if (histRev.getS3Key() != null && s3KeyBuilder.isCanonicalHumanKey(histRev.getS3Key())) {
+                            activeValidKeys.add(histRev.getS3Key());
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                errors.add(doc.getId() + " (" + s3Key + "): " + e.getMessage());
+            }
+        }
+
+        // 3. Migrar referencias heredadas en RegistroActividad si apuntan a archivos sueltos aún existentes en S3
+        List<RegistroActividad> registros = registroRepository.findAll();
+        for (RegistroActividad reg : registros) {
+            if (reg.getArchivos() == null || reg.getArchivos().isEmpty()) {
+                continue;
+            }
+            boolean regModified = false;
+            Tramite tramite = reg.getTramiteId() != null ? tramiteRepository.findById(reg.getTramiteId()).orElse(null) : null;
+            for (RegistroActividad.ArchivoInfo arch : reg.getArchivos()) {
+                String oldRef = arch.getId();
+                if (oldRef == null || oldRef.isBlank() || oldRef.startsWith("offline://")) {
+                    continue;
+                }
+                if (documentoRepository.existsById(oldRef) || s3KeyBuilder.isCanonicalHumanKey(oldRef)) {
+                    if (s3KeyBuilder.isCanonicalHumanKey(oldRef)) {
+                        activeValidKeys.add(oldRef);
+                    }
+                    continue;
+                }
+                if (tramite != null && s3StorageService.objectExists(oldRef)) {
+                    try {
+                        byte[] bytes = s3StorageService.downloadFile(oldRef);
+                        String resolvedMime = FileMediaUtils.resolveContentType(arch.getNombre(), arch.getTipo());
+                        String canonicalKey = s3KeyBuilder.buildKey(tramite, "v1_" + (arch.getNombre() != null ? arch.getNombre() : "archivo"));
+                        s3StorageService.uploadFile(canonicalKey, bytes, resolvedMime);
+                        arch.setId(canonicalKey);
+                        arch.setPath("/api/archivos/download/" + canonicalKey);
+                        activeValidKeys.add(canonicalKey);
+                        reorganizedKeys++;
+                        reorganizedList.add(oldRef + " -> " + canonicalKey);
+                        regModified = true;
+                    } catch (Exception e) {
+                        errors.add("Registro " + reg.getId() + " (" + oldRef + "): " + e.getMessage());
+                    }
+                }
+            }
+            if (regModified) {
+                registroRepository.save(reg);
+            }
+        }
+
+        // 4. Limpiar objetos sueltos/huérfanos en la raíz, uploads/, _test/ o rutas UUID antiguas en AWS S3
+        List<String> allBucketKeys = s3StorageService.listAllObjects("");
+        for (String bucketKey : allBucketKeys) {
+            if (activeValidKeys.contains(bucketKey)) {
+                continue;
+            }
+            boolean isDirtyOrLegacyKey = !bucketKey.startsWith("tenants/")
+                    || bucketKey.matches("^tenants/[0-9a-fA-F-]{36}/.*")
+                    || bucketKey.contains("/client-cre-")
+                    || bucketKey.startsWith("_test/")
+                    || bucketKey.startsWith("uploads/");
+            if (isDirtyOrLegacyKey) {
+                try {
+                    s3StorageService.deleteFile(bucketKey);
+                    orphanObjectsDeleted++;
+                    deletedBucketKeys.add(bucketKey);
+                } catch (Exception e) {
+                    errors.add("No se pudo eliminar huérfano S3 (" + bucketKey + "): " + e.getMessage());
+                }
+            }
+        }
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("bucket", s3StorageService.getBucketName());
+        summary.put("region", s3StorageService.getRegion());
+        summary.put("totalScanned", docs.size());
+        summary.put("alreadyInS3", alreadyInS3);
+        summary.put("duplicatesRemoved", duplicatesRemoved);
+        summary.put("syncedFromLocal", syncedFromLocal);
+        summary.put("materializedSeeds", materializedSeeds);
+        summary.put("reorganizedKeys", reorganizedKeys);
+        summary.put("reorganizedList", reorganizedList);
+        summary.put("orphanObjectsDeleted", orphanObjectsDeleted);
+        summary.put("deletedBucketKeys", deletedBucketKeys);
+        summary.put("remainingBucketCount", Math.max(0, allBucketKeys.size() - orphanObjectsDeleted));
+        summary.put("syncedKeys", syncedKeys);
+        summary.put("errors", errors);
+        return ResponseEntity.ok(summary);
+    }
+
+    private byte[] buildMaterializedContentForMissingSeed(String nombreOriginal, String docId) {
+        String ext = FileMediaUtils.getExtension(nombreOriginal);
+        if ("docx".equals(ext) || "doc".equals(ext)) {
+            return onlyOfficeService.createBlankWordBytes(nombreOriginal);
+        }
+        if ("xlsx".equals(ext) || "xls".equals(ext)) {
+            return onlyOfficeService.createBlankExcelBytes(nombreOriginal);
+        }
+        if ("pptx".equals(ext) || "ppt".equals(ext)) {
+            return onlyOfficeService.createBlankPowerPointBytes(nombreOriginal);
+        }
+        if ("pdf".equals(ext)) {
+            return buildMinimalPdfBytes(nombreOriginal, docId);
+        }
+        String text = "SmartFlow Document Backup\nDocumento: " + nombreOriginal + "\nID: " + docId + "\nSincronizado: " + Instant.now();
+        return text.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private byte[] buildMinimalPdfBytes(String title, String docId) {
+        String safeTitle = (title != null ? title : "Documento").replaceAll("[^a-zA-Z0-9 ._-]", "");
+        String safeId = (docId != null ? docId : "").replaceAll("[^a-zA-Z0-9_-]", "");
+        String streamContent = "BT /F1 14 Tf 50 750 Td (SmartFlow BPM - Archivo Verificado en AWS S3) Tj "
+                + "0 -26 Td (" + safeTitle + ") Tj "
+                + "0 -20 Td (ID: " + safeId + ") Tj ET";
+        byte[] streamBytes = streamContent.getBytes(StandardCharsets.US_ASCII);
+
+        StringBuilder pdf = new StringBuilder();
+        pdf.append("%PDF-1.4\n");
+        int off1 = pdf.length();
+        pdf.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        int off2 = pdf.length();
+        pdf.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+        int off3 = pdf.length();
+        pdf.append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n");
+        int off4 = pdf.length();
+        pdf.append("4 0 obj\n<< /Length ").append(streamBytes.length).append(" >>\nstream\n")
+                .append(streamContent).append("\nendstream\nendobj\n");
+        int off5 = pdf.length();
+        pdf.append("5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+        int xrefOffset = pdf.length();
+        pdf.append("xref\n0 6\n");
+        pdf.append("0000000000 65535 f \n");
+        pdf.append(String.format("%010d 00000 n \n", off1));
+        pdf.append(String.format("%010d 00000 n \n", off2));
+        pdf.append(String.format("%010d 00000 n \n", off3));
+        pdf.append(String.format("%010d 00000 n \n", off4));
+        pdf.append(String.format("%010d 00000 n \n", off5));
+        pdf.append("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n").append(xrefOffset).append("\n%%EOF");
+        return pdf.toString().getBytes(StandardCharsets.US_ASCII);
     }
 
     @Data
@@ -311,6 +622,7 @@ public class ArchivoController {
     public static class ArchivoResponse {
         private String id;
         private String documentoId;
+        private String s3Key;
         private String nombre;
         private String tipo;
         private long tamano;

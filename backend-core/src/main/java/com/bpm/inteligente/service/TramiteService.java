@@ -9,12 +9,14 @@ import com.bpm.inteligente.exception.ResourceNotFoundException;
 import com.bpm.inteligente.repository.RegistroActividadRepository;
 import com.bpm.inteligente.repository.TramiteRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TramiteService {
@@ -26,6 +28,8 @@ public class TramiteService {
     private final com.bpm.inteligente.repository.UsuarioRepository usuarioRepo;
     private final com.bpm.inteligente.repository.ClienteRepository clienteRepo;
     private final NotificationService notificationService;
+    private final SubscriptionQuotaService quotaService;
+    private final DocumentoService documentoService;
 
     /**
      * Instancia un nuevo Trámite a partir de una PoliticaNegocio activa.
@@ -47,6 +51,7 @@ public class TramiteService {
             throw new BusinessRuleException(
                     "No se puede iniciar un trámite de una política inactiva.");
         }
+        quotaService.validarInicioTramite(politica.getTenantId());
 
         // 1. Validar que el usuario que inicia coincide con el usuario autenticado (prevención de spoofing de usuario)
         String authenticatedUserId = com.bpm.inteligente.config.TenantContext.getCurrentUserId();
@@ -155,6 +160,29 @@ public class TramiteService {
                 .archivos(archivosIniciales != null ? archivosIniciales : new java.util.ArrayList<>())
                 .build();
         registroRepo.save(primerRegistro);
+
+        // 4b. Si el trámite inició con prerrequisitos ya subidos, moverlos a la carpeta organizada del trámite en S3
+        if (archivosIniciales != null && !archivosIniciales.isEmpty()) {
+            boolean updated = false;
+            for (RegistroActividad.ArchivoInfo arch : archivosIniciales) {
+                if (arch != null && arch.getId() != null && !arch.getId().isBlank() && !arch.getId().startsWith("offline://")) {
+                    try {
+                        DocumentoVersionado linked = documentoService.registrarDocumentoPreexistente(
+                                tramite.getId(), arch.getNombre(), arch.getId(), arch.getTipo(), usuario);
+                        if (linked != null) {
+                            arch.setId(linked.getId());
+                            arch.setPath("/api/archivos/download/" + linked.getId());
+                            updated = true;
+                        }
+                    } catch (Exception e) {
+                        log.warn("No se pudo mover archivo inicial {} al trámite {}: {}", arch.getNombre(), tramite.getId(), e.getMessage());
+                    }
+                }
+            }
+            if (updated) {
+                registroRepo.save(primerRegistro);
+            }
+        }
 
         // Notificar inicio del trámite
         notificationService.enviarNotificacionTramite(

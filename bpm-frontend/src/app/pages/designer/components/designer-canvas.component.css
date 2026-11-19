@@ -102,9 +102,9 @@
 .node-card:hover { transform: scale(1.02); }
 .node-card.dragging { opacity: 0.85; z-index: 50 !important; transform: scale(1.04); }
 .node-card.selected {
-  outline: 2px solid white;
+  outline: 2px solid var(--primary-color, #6366f1);
   outline-offset: 4px;
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.1), 0 20px 40px -10px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary-color, #6366f1) 18%, transparent), 0 20px 40px -10px rgba(0, 0, 0, 0.25);
   z-index: 20 !important;
 }
 .node-card.conn-source {
@@ -145,7 +145,7 @@
 }
 .conn-path.conn-selected {
   stroke-width: 3.5 !important;
-  filter: drop-shadow(0 0 5px white);
+  filter: drop-shadow(0 0 5px var(--primary-color, #6366f1));
 }
 .conn-endpoint-handle {
   cursor: grab;
@@ -216,9 +216,9 @@
   box-shadow: 0 4px 10px rgba(99,102,241,0.4);
 }
 .sim-path-button {
-  background: #1e293b;
-  border: 1px solid #334155;
-  color: #94a3b8;
+  background: var(--color-slate-800, #1e293b);
+  border: 1px solid var(--color-slate-700, #334155);
+  color: var(--color-slate-200, #94a3b8);
   padding: 4px 10px;
   border-radius: 8px;
   font-size: 10px;
@@ -226,7 +226,7 @@
   transition: all 0.2s;
 }
 .sim-path-button:hover {
-  background: #334155;
+  background: var(--primary-color, #6366f1);
   color: white;
-  border-color: #6366f1;
+  border-color: var(--primary-color, #6366f1);
 }

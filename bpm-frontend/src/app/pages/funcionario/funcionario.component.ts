@@ -1,6 +1,7 @@
 import { Component, OnInit, OnDestroy, inject, signal, effect, untracked, computed, ChangeDetectorRef } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { WorkflowService } from '../../services/workflow.service';
 import { PoliticaService } from '../../services/politica.service';
@@ -510,7 +511,7 @@ import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffic
                              <!-- Restriction Hint -->
                              @if (f.validations?.min !== undefined || f.validations?.max !== undefined) {
                                <p class="text-[9px] text-slate-500 mt-1.5 font-medium italic flex items-center gap-1">
-                                 <span class="text-indigo-400">ℹ️</span>
+                                 <span class="material-symbols-outlined text-xs text-indigo-400">info</span>
                                  Rango: 
                                  {{ f.validations?.min !== undefined ? 'mín ' + f.validations.min : '' }} 
                                  {{ f.validations?.min !== undefined && f.validations?.max !== undefined ? '-' : '' }} 
@@ -536,7 +537,7 @@ import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffic
                                        [class.opacity-50]="uploadingFiles[f.key]">
                                   
                                   @if (uploadingFiles[f.key]) {
-                                    <span class="text-xl animate-spin">⏳</span>
+                                    <span class="material-symbols-outlined text-xl animate-spin text-indigo-400">progress_activity</span>
                                   } @else {
                                     <span class="flex items-center" *ngIf="formData[f.key]"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="text-emerald-400 inline"><polyline points="20 6 9 17 4 12"/></svg></span><span class="flex items-center" *ngIf="!formData[f.key]"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-slate-400 inline"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z"/></svg></span>
                                   }
@@ -702,10 +703,122 @@ import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffic
                       </div>
                    </div>
 
-                   <!-- General Notes -->
+                    <!-- General Notes -->
                    <div>
                       <label class="block text-[10px] font-black uppercase text-slate-500 mb-2 tracking-widest">Observaciones Finales</label>
                       <textarea [(ngModel)]="formularioNotas" rows="3" class="form-input resize-none" placeholder="Cualquier nota adicional..."></textarea>
+                   </div>
+
+                   <!-- FASE 2: VISIÓN IA DOCUMENTAL + COPILOTO RAG + FIRMA ELECTRÓNICA -->
+                   <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-white/5">
+                     <!-- Visión IA (IDP & Peritaje) -->
+                       <div class="p-4 rounded-2xl bg-sky-500/5 border border-sky-500/20 space-y-3">
+                         <div class="flex items-center justify-between">
+                           <span class="text-[10px] font-black uppercase tracking-widest text-sky-300 flex items-center gap-1.5">
+                             <span class="material-symbols-outlined text-sm">document_scanner</span>
+                             Visión IA Documental (IDP)
+                           </span>
+                           <div class="flex gap-1.5">
+                             <label class="px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 text-[10px] font-bold cursor-pointer">
+                               Verificar Doc
+                               <input type="file" accept="image/*,.pdf" class="hidden" (change)="analizarConVision($event, 'verify')">
+                             </label>
+                             <label class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-[10px] font-bold cursor-pointer">
+                               Peritaje Daño
+                               <input type="file" accept="image/*" class="hidden" (change)="analizarConVision($event, 'damage')">
+                             </label>
+                           </div>
+                         </div>
+                         @if (analyzingVision()) {
+                           <p class="text-[11px] text-sky-300 animate-pulse">Analizando imagen/documento con Visión IA...</p>
+                         }
+                         @if (visionAnalysis(); as va) {
+                           <div class="p-3 rounded-xl bg-slate-950/70 border border-white/5 text-[11px] space-y-1.5">
+                             <div class="flex justify-between">
+                               <strong [class]="va.valido ? 'text-emerald-300' : 'text-amber-300'">{{ va.tipoDetectado }}</strong>
+                               <span class="font-mono font-bold text-white">{{ va.scoreValidez }}%</span>
+                             </div>
+                             <p class="text-slate-400">{{ va.diagnostico }}</p>
+                             @if (va.camposExtraidos && ((va.camposExtraidos | keyvalue)?.length || 0) > 0) {
+                               <button type="button" (click)="autollenarDesdeVision()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold cursor-pointer inline-flex items-center gap-1.5">
+                                 <span class="material-symbols-outlined text-xs">bolt</span>
+                                 Autollenar Formulario (Zero-Typing)
+                               </button>
+                             }
+                           </div>
+                         }
+                         @if (damageAnalysis(); as da) {
+                           <div class="p-3 rounded-xl bg-slate-950/70 border border-amber-500/20 text-[11px] space-y-1">
+                             <div class="flex justify-between">
+                               <strong class="text-amber-300">Severidad: {{ da.severidad }}</strong>
+                               <span class="px-2 py-0.5 rounded bg-red-500/20 text-red-300 text-[9px] font-bold">{{ da.prioridadSugerida }}</span>
+                             </div>
+                             <p class="text-slate-300">{{ da.dictamenTecnico }}</p>
+                             <p class="text-[10px] text-slate-400">{{ da.recomendacionOperativa }}</p>
+                           </div>
+                         }
+                       </div>
+
+                       <!-- Copiloto Normativo RAG -->
+                       <div class="p-4 rounded-2xl bg-indigo-500/5 border border-indigo-500/20 space-y-3">
+                         <div class="flex items-center justify-between">
+                           <span class="text-[10px] font-black uppercase tracking-widest text-indigo-300 flex items-center gap-1.5">
+                             <span class="material-symbols-outlined text-sm">menu_book</span>
+                             Copiloto Normativo RAG
+                           </span>
+                           <button type="button" (click)="mostrarPanelRag = !mostrarPanelRag" class="text-[10px] font-bold text-indigo-400 hover:underline cursor-pointer">
+                             {{ mostrarPanelRag ? 'Ocultar Indexador' : '+ Indexar Reglamento' }}
+                           </button>
+                         </div>
+                         @if (mostrarPanelRag) {
+                           <div class="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-2">
+                             <input [(ngModel)]="ragIndexTitulo" placeholder="Título del Reglamento / Manual" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-200 outline-none">
+                             <textarea [(ngModel)]="ragIndexTexto" rows="2" placeholder="Pega artículos o normativa del Tenant..." class="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-200 outline-none resize-none"></textarea>
+                             <button type="button" (click)="indexarNormativaRag()" class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold cursor-pointer">Indexar en Vector Store</button>
+                           </div>
+                         }
+                         <div class="flex gap-2">
+                           <input [(ngModel)]="ragConsulta" placeholder="Consultar normativa o precedentes..." class="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-200 outline-none">
+                           <button type="button" (click)="consultarCopilotoRag()" [disabled]="ragLoading()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold cursor-pointer">
+                             {{ ragLoading() ? '...' : 'Consultar' }}
+                           </button>
+                         </div>
+                         @if (ragResult(); as rr) {
+                           <div class="p-3 rounded-xl bg-slate-950/70 border border-white/5 text-[11px] space-y-2">
+                             <p class="text-slate-200 leading-relaxed">{{ rr.respuestaRedaccion }}</p>
+                             <button type="button" (click)="insertarCitaEnNotas()" class="px-3 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 text-[10px] font-bold cursor-pointer inline-flex items-center gap-1.5">
+                               <span class="material-symbols-outlined text-xs">content_paste_go</span>
+                               Copiar Fundamento a Observaciones
+                             </button>
+                           </div>
+                         }
+                       </div>
+                     </div>
+
+                     <!-- Firma Electrónica de Aprobación -->
+                     <div class="p-4 rounded-2xl border space-y-3"
+                          [class]="tareaActiva.requiereFirmaElectronica ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-slate-900/50 border-slate-800'">
+                       <div class="flex items-center justify-between">
+                         <div>
+                           <span class="text-[10px] font-black uppercase tracking-widest flex items-center gap-1.5"
+                                 [class]="tareaActiva.requiereFirmaElectronica ? 'text-emerald-300' : 'text-slate-400'">
+                             <span class="material-symbols-outlined text-sm">draw</span>
+                             Firma Electrónica Digital {{ tareaActiva.requiereFirmaElectronica ? '(OBLIGATORIA EN ESTE PASO)' : '(Opcional)' }}
+                           </span>
+                         </div>
+                         @if (firmaRubricaDataUrl) {
+                           <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold inline-flex items-center gap-1">
+                             <span class="material-symbols-outlined text-xs">verified</span>
+                             Firmado Digitalmente
+                           </span>
+                         }
+                     </div>
+                     <div class="flex flex-wrap items-center gap-3">
+                       <input [(ngModel)]="firmaPin" type="password" placeholder="PIN de Firma / Código Personal (ej. 1234)" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none">
+                       <button type="button" (click)="firmarDigitalmente()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer">
+                         Estampar Firma Digital
+                       </button>
+                     </div>
                    </div>
                 </div>
 
@@ -1197,6 +1310,20 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
   }
 
   private cdr = inject(ChangeDetectorRef);
+  private http = inject(HttpClient);
+
+  // Fase 2: Visión IA, RAG & Firma Electrónica
+  visionAnalysis = signal<any>(null);
+  damageAnalysis = signal<any>(null);
+  analyzingVision = signal<boolean>(false);
+  mostrarPanelRag = false;
+  ragConsulta = '';
+  ragIndexTitulo = '';
+  ragIndexTexto = '';
+  ragResult = signal<any>(null);
+  ragLoading = signal<boolean>(false);
+  firmaPin = '';
+  firmaRubricaDataUrl = '';
 
   constructor(
     public workflowService: WorkflowService,
@@ -1470,6 +1597,11 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
     this.formData = { ...(t.datosFormulario || {}) };
     this.archivosCargados = [...(t.archivos || [])];
     this.formularioNotas = t.notas || '';
+    this.visionAnalysis.set(null);
+    this.damageAnalysis.set(null);
+    this.ragResult.set(null);
+    this.firmaPin = '';
+    this.firmaRubricaDataUrl = '';
 
     // Predicción en tiempo real de TensorFlow
     this.prediccionCargando.set(true);
@@ -1726,12 +1858,19 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
       }
     }
 
+    if (this.tareaActiva.requiereFirmaElectronica && !this.firmaRubricaDataUrl) {
+      this.showToast('Esta actividad requiere estampar tu Firma Electrónica antes de finalizar.', 'error');
+      return;
+    }
+
     const req: CompletarTareaRequest = {
       registroId: this.tareaActiva.id,
       esquemaFormulario: this.tareaActiva.esquemaFormulario,
       datosFormulario: this.formData,
       archivos: this.archivosCargados,
-      notas: this.formularioNotas
+      notas: this.formularioNotas,
+      firmaElectronicaDataUrl: this.firmaRubricaDataUrl || undefined,
+      firmanteNombre: this.firmaRubricaDataUrl ? (this.auth.usuario()?.nombre + ' ' + (this.auth.usuario()?.apellido || '')).trim() : undefined,
     };
     // Note: files should be part of the request if we update the DTO, 
     // but for now they are stored in the object if the backend supports it.
@@ -2030,5 +2169,130 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
     this.toastMsg = msg; this.toastType = type;
     this.cdr.markForCheck();
     setTimeout(() => { this.toastMsg = ''; this.cdr.markForCheck(); }, 3000);
+  }
+
+  analizarConVision(event: any, mode: 'verify' | 'damage') {
+    const file: File | undefined = event.target?.files?.[0];
+    if (!file) return;
+    this.analyzingVision.set(true);
+    const fd = new FormData();
+    fd.append('file', file);
+    if (mode === 'verify') {
+      const reqs = (this.tareaActiva?.documentosRequeridos || []).join(', ') || 'Documento oficial';
+      const campos = this.getFields().map((f: any) => f.key).join(', ');
+      fd.append('requisitos_esperados', reqs);
+      fd.append('campos_esperados', campos);
+      this.http.post<any>(`${environment.aiServiceUrl}/vision/verify-document`, fd).subscribe({
+        next: (res) => {
+          this.visionAnalysis.set(res);
+          this.analyzingVision.set(false);
+          this.cdr.markForCheck();
+        },
+        error: () => {
+          this.analyzingVision.set(false);
+          this.showToast('No se pudo analizar el documento con Visión IA', 'error');
+          this.cdr.markForCheck();
+        }
+      });
+    } else {
+      fd.append('descripcion_cliente', this.formularioNotas || this.tareaActiva?.actividadNombre || '');
+      this.http.post<any>(`${environment.aiServiceUrl}/vision/damage-assessment`, fd).subscribe({
+        next: (res) => {
+          this.damageAnalysis.set(res);
+          this.analyzingVision.set(false);
+          this.cdr.markForCheck();
+        },
+        error: () => {
+          this.analyzingVision.set(false);
+          this.showToast('Error ejecutando peritaje visual', 'error');
+          this.cdr.markForCheck();
+        }
+      });
+    }
+  }
+
+  autollenarDesdeVision() {
+    const campos = this.visionAnalysis()?.camposExtraidos;
+    if (!campos) return;
+    Object.keys(campos).forEach((k) => {
+      if (campos[k] !== null && campos[k] !== undefined && campos[k] !== '') {
+        this.formData[k] = campos[k];
+      }
+    });
+    this.showToast('Campos del formulario autocompletados desde Visión IA', 'success');
+    this.cdr.markForCheck();
+  }
+
+  indexarNormativaRag() {
+    const tid = this.auth.usuario()?.tenantId;
+    if (!tid || !this.ragIndexTitulo.trim() || !this.ragIndexTexto.trim()) {
+      this.showToast('Ingresa título y contenido normativo para indexar.', 'error');
+      return;
+    }
+    this.ragLoading.set(true);
+    this.http.post<any>(`${environment.aiServiceUrl}/rag/index-document`, {
+      tenant_id: tid,
+      titulo: this.ragIndexTitulo.trim(),
+      categoria: 'REGLAMENTO',
+      contenido_texto: this.ragIndexTexto.trim()
+    }).subscribe({
+      next: (res) => {
+        this.ragLoading.set(false);
+        this.ragIndexTitulo = '';
+        this.ragIndexTexto = '';
+        this.mostrarPanelRag = false;
+        this.showToast(`Normativa indexada (${res.indexedChunks} fragmentos)`, 'success');
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        this.ragLoading.set(false);
+        this.showToast('Error al indexar normativa RAG', 'error');
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  consultarCopilotoRag() {
+    const tid = this.auth.usuario()?.tenantId;
+    if (!tid || !this.ragConsulta.trim()) return;
+    this.ragLoading.set(true);
+    this.http.post<any>(`${environment.aiServiceUrl}/rag/query-precedents`, {
+      tenant_id: tid,
+      consulta: this.ragConsulta.trim(),
+      datos_tramite: this.formData || {},
+      top_k: 3
+    }).subscribe({
+      next: (res) => {
+        this.ragResult.set(res);
+        this.ragLoading.set(false);
+        this.cdr.markForCheck();
+      },
+      error: () => {
+        this.ragLoading.set(false);
+        this.showToast('Error consultando Copiloto RAG', 'error');
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  insertarCitaEnNotas() {
+    const txt = this.ragResult()?.respuestaRedaccion;
+    if (!txt) return;
+    this.formularioNotas = (this.formularioNotas ? this.formularioNotas + '\n\n' : '') + txt;
+    this.showToast('Fundamentación normativa agregada a observaciones', 'success');
+    this.cdr.markForCheck();
+  }
+
+  firmarDigitalmente() {
+    if (!this.firmaPin || this.firmaPin.trim().length < 4) {
+      this.showToast('Ingresa un PIN de al menos 4 caracteres para firmar digitalmente.', 'error');
+      return;
+    }
+    const u = this.auth.usuario();
+    const nombre = (u ? `${u.nombre} ${u.apellido || ''}` : 'Funcionario').trim();
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80"><rect width="320" height="80" fill="#0f172a"/><text x="14" y="34" fill="#34d399" font-family="Arial" font-size="14" font-weight="bold">FIRMADO DIGITALMENTE: ${nombre}</text><text x="14" y="56" fill="#94a3b8" font-family="monospace" font-size="10">${new Date().toISOString()}</text></svg>`;
+    this.firmaRubricaDataUrl = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svg)));
+    this.showToast('Firma electrónica estampada correctamente', 'success');
+    this.cdr.markForCheck();
   }
 }

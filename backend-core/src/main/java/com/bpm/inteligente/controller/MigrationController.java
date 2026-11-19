@@ -6,6 +6,7 @@ import com.bpm.inteligente.domain.Tramite;
 import com.bpm.inteligente.repository.DocumentoVersionadoRepository;
 import com.bpm.inteligente.repository.RegistroActividadRepository;
 import com.bpm.inteligente.repository.TramiteRepository;
+import com.bpm.inteligente.service.S3KeyBuilderService;
 import com.bpm.inteligente.service.S3StorageService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -28,15 +29,18 @@ public class MigrationController {
     private final RegistroActividadRepository registroRepository;
     private final TramiteRepository tramiteRepository;
     private final S3StorageService s3StorageService;
+    private final S3KeyBuilderService s3KeyBuilder;
 
     public MigrationController(DocumentoVersionadoRepository docRepository,
                                RegistroActividadRepository registroRepository,
                                TramiteRepository tramiteRepository,
-                               S3StorageService s3StorageService) {
+                               S3StorageService s3StorageService,
+                               S3KeyBuilderService s3KeyBuilder) {
         this.docRepository = docRepository;
         this.registroRepository = registroRepository;
         this.tramiteRepository = tramiteRepository;
         this.s3StorageService = s3StorageService;
+        this.s3KeyBuilder = s3KeyBuilder;
     }
 
     @PostMapping("/run")
@@ -71,7 +75,7 @@ public class MigrationController {
             if (doc.getHistorial() != null) {
                 for (DocumentoVersionado.Revision revision : doc.getHistorial()) {
                     String oldKey = revision.getS3Key();
-                    if (oldKey != null && !oldKey.startsWith("tenants/")) {
+                    if (oldKey != null && !s3KeyBuilder.isCanonicalHumanKey(oldKey)) {
                         try {
                             String newKey = keyMapping.get(oldKey);
                             if (newKey == null) {
@@ -80,18 +84,12 @@ public class MigrationController {
                                 if (oldKey.contains(".")) {
                                     ext = oldKey.substring(oldKey.lastIndexOf("."));
                                 }
-                                String clienteId = tramite.getClienteId() != null ? tramite.getClienteId() : "sin-cliente";
-                                String uuid = UUID.randomUUID().toString();
+                                String fileLabel = "v" + revision.getVersion() + "_" + (doc.getNombreOriginal() != null ? doc.getNombreOriginal() : "archivo" + ext);
+                                newKey = s3KeyBuilder.buildKey(tramite, fileLabel);
                                 
-                                // tenants/{tenantId}/clientes/{clienteId}/politicas/{politicaId}/tramites/{tramiteId}/{uuid}_{filename}
-                                newKey = String.format("tenants/%s/clientes/%s/politicas/%s/tramites/%s/%s_%s",
-                                        tramite.getTenantId(), clienteId, tramite.getPoliticaId(), tramite.getId(), uuid, doc.getNombreOriginal());
-                                
-                                // Subir archivo a nueva ruta
+                                // Subir archivo a nueva ruta organizada legible
                                 s3StorageService.uploadFile(newKey, content, getContentType(ext));
-                                // Guardar en mapeo
                                 keyMapping.put(oldKey, newKey);
-                                // Eliminar archivo viejo
                                 try {
                                     s3StorageService.deleteFile(oldKey);
                                 } catch (Exception e) {
@@ -129,7 +127,7 @@ public class MigrationController {
             if (registro.getArchivos() != null) {
                 for (RegistroActividad.ArchivoInfo archivo : registro.getArchivos()) {
                     String oldKey = archivo.getId();
-                    if (oldKey != null && !oldKey.startsWith("tenants/")) {
+                    if (oldKey != null && !s3KeyBuilder.isCanonicalHumanKey(oldKey) && !docRepository.existsById(oldKey)) {
                         try {
                             String newKey = keyMapping.get(oldKey);
                             if (newKey == null) {
@@ -138,11 +136,7 @@ public class MigrationController {
                                 if (oldKey.contains(".")) {
                                     ext = oldKey.substring(oldKey.lastIndexOf("."));
                                 }
-                                String clienteId = tramite.getClienteId() != null ? tramite.getClienteId() : "sin-cliente";
-                                String uuid = UUID.randomUUID().toString();
-                                
-                                newKey = String.format("tenants/%s/clientes/%s/politicas/%s/tramites/%s/%s_%s",
-                                        tramite.getTenantId(), clienteId, tramite.getPoliticaId(), tramite.getId(), uuid, archivo.getNombre());
+                                newKey = s3KeyBuilder.buildKey(tramite, "v1_" + (archivo.getNombre() != null ? archivo.getNombre() : "archivo" + ext));
                                 
                                 s3StorageService.uploadFile(newKey, content, getContentType(ext));
                                 keyMapping.put(oldKey, newKey);

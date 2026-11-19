@@ -29,6 +29,14 @@ public class RegistroActividadDTO {
     private Instant completadoEn;
     private String clienteNombre;
     private String politicaId;
+    private boolean requiereFirmaElectronica;
+    private String firmaElectronicaDataUrl;
+    private String firmanteNombre;
+    private Instant firmadoEn;
+    private String hashFirma;
+    private String razonamientoAgenteIa;
+    private boolean alertaSla80Emitida;
+    private boolean alertaSla100Emitida;
 
     @Builder.Default
     private java.util.List<String> documentosRequeridos = new java.util.ArrayList<>();

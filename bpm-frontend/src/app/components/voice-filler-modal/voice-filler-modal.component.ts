@@ -86,6 +86,12 @@ import { environment } from '../../../environments/environment';
                    'bg-red-400': state === 'error'
                  }"></div>
             <span class="text-xs font-bold text-slate-400 tracking-widest uppercase">Auto-llenado por Voz Inteligente</span>
+            <button type="button" (click)="liveVoiceMode = !liveVoiceMode"
+                    class="ml-3 px-3 py-1 rounded-full text-[10px] font-bold border transition-all cursor-pointer inline-flex items-center gap-1.5"
+                    [ngClass]="liveVoiceMode ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300' : 'bg-slate-900 border-slate-700 text-slate-400'">
+              <span class="material-symbols-outlined text-xs">record_voice_over</span>
+              {{ liveVoiceMode ? 'Live Voice Copilot: ON' : 'Live Voice Copilot: OFF' }}
+            </button>
           </div>
           <button class="w-10 h-10 flex items-center justify-center rounded-2xl glass-panel hover:bg-white/10 transition-all active:scale-95 text-slate-300" (click)="close()">
             <span>&#10005;</span>
@@ -119,12 +125,12 @@ import { environment } from '../../../environments/environment';
                       'bg-red-500 mic-error-glow': state === 'error'
                     }"
                     [disabled]="state === 'transcribing'">
-              <span class="text-4xl">
-                @if (state === 'idle') { 🎙️ }
-                @else if (state === 'recording') { ⏹️ }
-                @else if (state === 'transcribing') { 🔄 }
-                @else if (state === 'success') { ✅ }
-                @else if (state === 'error') { ⚠️ }
+              <span class="material-symbols-outlined text-4xl" [class.animate-spin]="state === 'transcribing'">
+                @if (state === 'idle') { mic }
+                @else if (state === 'recording') { stop_circle }
+                @else if (state === 'transcribing') { sync }
+                @else if (state === 'success') { check_circle }
+                @else if (state === 'error') { warning }
               </span>
             </button>
 
@@ -178,7 +184,7 @@ import { environment } from '../../../environments/environment';
               <div class="absolute top-0 left-0 w-full h-px bg-gradient-to-r from-transparent via-white/10 to-transparent"></div>
               
               <div class="flex items-center gap-2 mb-3 opacity-60">
-                <span class="text-xs">🗒️</span>
+                <span class="material-symbols-outlined text-sm">notes</span>
                 <span class="text-[10px] font-bold tracking-widest uppercase">Vista Previa de Transcripción</span>
                 <!-- Live recording indicator -->
                 @if (state === 'recording') {
@@ -236,14 +242,14 @@ import { environment } from '../../../environments/environment';
                  [class.opacity-0]="state === 'recording' || state === 'transcribing'"
                  [class.pointer-events-none]="state === 'recording' || state === 'transcribing'">
               
-              <button (click)="retry()" class="px-6 h-12 flex items-center gap-2 rounded-full glass-panel hover:bg-white/10 text-slate-200 text-xs font-bold uppercase transition-all">
-                <span>🔄</span> Reintentar
+              <button (click)="retry()" class="px-6 h-12 flex items-center gap-2 rounded-full glass-panel hover:bg-white/10 text-slate-200 text-xs font-bold uppercase transition-all cursor-pointer">
+                <span class="material-symbols-outlined text-base">refresh</span> Reintentar
               </button>
               
               <button (click)="apply()" 
                       [disabled]="state !== 'success'" 
-                      class="px-8 h-12 flex items-center gap-2 rounded-full bg-gradient-to-r from-cyan-500 to-indigo-500 text-white text-xs font-bold uppercase shadow-lg shadow-indigo-500/20 hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:pointer-events-none">
-                <span>📥</span> Confirmar Llenado
+                      class="px-8 h-12 flex items-center gap-2 rounded-full bg-gradient-to-r from-cyan-500 to-indigo-500 text-white text-xs font-bold uppercase shadow-lg shadow-indigo-500/20 hover:-translate-y-0.5 transition-all disabled:opacity-50 disabled:pointer-events-none cursor-pointer">
+                <span class="material-symbols-outlined text-base">download_done</span> Confirmar Llenado
               </button>
             </div>
           </div>
@@ -281,6 +287,7 @@ export class VoiceFillerModalComponent implements OnDestroy {
 
   extractedValues: any = {};
   extractedValuesList: Array<{ key: string, label: string, value: any }> = [];
+  liveVoiceMode: boolean = false;
 
   private mediaRecorder: MediaRecorder | null = null;
   private mediaStream: MediaStream | null = null;
@@ -519,6 +526,9 @@ export class VoiceFillerModalComponent implements OnDestroy {
             label: f.label,
             value: this.extractedValues[f.key]
           }));
+          if (this.liveVoiceMode) {
+            this.speakCopilotFeedback();
+          }
           this.cdr.detectChanges();
         });
       },
@@ -598,5 +608,31 @@ export class VoiceFillerModalComponent implements OnDestroy {
 
   ngOnDestroy() {
     this.cleanupAll();
+  }
+
+  private speakCopilotFeedback() {
+    const faltantes = this.fields
+      .filter(f => f.required && (this.extractedValues[f.key] === null || this.extractedValues[f.key] === undefined || this.extractedValues[f.key] === ''))
+      .map(f => f.label);
+    const msg = faltantes.length > 0
+      ? `Campos extraídos. Aún faltan los siguientes campos obligatorios: ${faltantes.join(', ')}. Puedes presionar reintentar para dictarlos.`
+      : 'Todos los campos del formulario han sido capturados. Puedes confirmar el llenado.';
+
+    try {
+      const audio = new Audio(`${environment.aiServiceUrl}/tts?text=${encodeURIComponent(msg)}`);
+      audio.play().catch(() => {
+        if ('speechSynthesis' in window) {
+          const u = new SpeechSynthesisUtterance(msg);
+          u.lang = 'es-ES';
+          window.speechSynthesis.speak(u);
+        }
+      });
+    } catch {
+      if ('speechSynthesis' in window) {
+        const u = new SpeechSynthesisUtterance(msg);
+        u.lang = 'es-ES';
+        window.speechSynthesis.speak(u);
+      }
+    }
   }
 }

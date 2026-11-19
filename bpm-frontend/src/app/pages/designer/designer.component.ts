@@ -17,12 +17,12 @@ import { effect, signal, untracked } from '@angular/core';
 import { DesignerCanvasComponent } from './components/designer-canvas.component';
 import { PropertiesSidebarComponent } from './components/properties-sidebar.component';
 
-export interface FormField { 
-  key: string; 
-  label: string; 
-  type: string; 
-  required: boolean; 
-  options?: string[]; 
+export interface FormField {
+  key: string;
+  label: string;
+  type: string;
+  required: boolean;
+  options?: string[];
   validations: {
     min?: number;
     max?: number;
@@ -85,16 +85,35 @@ export class DesignerComponent implements OnInit, OnDestroy {
   isSimulating = false;
   activeSimNodes: string[] = [];
   simLog: string[] = [];
-  
+
   showMlPanel = false;
   mlResult: AnalysisResult | null = null;
   mlFindingsMap = signal<Record<string, AnalysisResult['findings'][0]>>({});
-  
+
+  // ── Fase 2: Heatmap, Digital Twin What-If & PDF-to-Workflow ──
+  showHeatmap = signal<boolean>(false);
+  heatmapMap = signal<Record<string, any>>({});
+  showPdfImportModal = false;
+  pdfNormativoFile: File | null = null;
+  pdfNormativoTexto = '';
+  pdfNombreProceso = '';
+  isGeneratingPdfWorkflow = false;
+  pdfGenProgress = 0;
+  pdfGenStep = 1;
+  pdfGenStatusText = '';
+  pdfErrorMsg = '';
+  private pdfGenTimer: any = null;
+
+  showWhatIfModal = false;
+  whatIfBaselineId = '';
+  whatIfResult: any = null;
+  isRunningWhatIf = false;
+
   // ── History (Undo/Redo) ──
   historial: PoliticaDTO[] = [];
   historialIdx = -1;
   isAnalyzingMl = false;
-  
+
   // ── AI Assistant ──
   showAiAssistant = false;
   aiInputText = '';
@@ -127,18 +146,20 @@ export class DesignerComponent implements OnInit, OnDestroy {
   toastType: 'success' | 'error' | 'info' = 'success';
 
   // ── Palettes ──
-  nodeColors = ['#6366f1','#8b5cf6','#ec4899','#f43f5e','#f97316','#eab308','#22c55e','#06b6d4','#3b82f6','#475569','#10b981','#e11d48'];
-  laneColors = ['#475569','#6366f1','#8b5cf6','#06b6d4','#22c55e','#f97316','#e11d48','#3b82f6'];
-  connColors = ['#475569','#6366f1','#818cf8','#22c55e','#f97316','#ef4444','#8b5cf6','#06b6d4'];
-  fontSizes = [{v:'sm',l:'S'},{v:'md',l:'M'},{v:'lg',l:'L'}];
+  nodeColors = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#475569', '#10b981', '#e11d48'];
+  laneColors = ['#475569', '#6366f1', '#8b5cf6', '#06b6d4', '#22c55e', '#f97316', '#e11d48', '#3b82f6'];
+  connColors = ['#475569', '#6366f1', '#818cf8', '#22c55e', '#f97316', '#ef4444', '#8b5cf6', '#06b6d4'];
+  fontSizes = [{ v: 'sm', l: 'S' }, { v: 'md', l: 'M' }, { v: 'lg', l: 'L' }];
 
   toolbox: { tipo: TipoActividad; label: string; desc: string; accent: string }[] = [
     { tipo: 'INICIO', label: 'Inicio', desc: 'Punto de inicio', accent: '#10b981' },
-    { tipo: 'TAREA',  label: 'Tarea',  desc: 'Actividad / Acción', accent: '#6366f1' },
+    { tipo: 'TAREA', label: 'Tarea', desc: 'Actividad / Acción', accent: '#6366f1' },
     { tipo: 'DECISION', label: 'Decisión', desc: 'Bifurcación lógica', accent: '#f59e0b' },
-    { tipo: 'FORK',   label: 'Fork',   desc: 'Ejecución paralela', accent: '#a855f7' },
-    { tipo: 'JOIN',   label: 'Join',   desc: 'Sincronización', accent: '#a855f7' },
-    { tipo: 'FIN',    label: 'Fin',    desc: 'Punto final', accent: '#ef4444' },
+    { tipo: 'FORK', label: 'Fork', desc: 'Ejecución paralela', accent: '#a855f7' },
+    { tipo: 'JOIN', label: 'Join', desc: 'Sincronización', accent: '#a855f7' },
+    { tipo: 'WEBHOOK', label: 'Webhook', desc: 'Conector REST Auto', accent: '#0ea5e9' },
+    { tipo: 'AGENTE_IA', label: 'Agente IA', desc: 'Nodo IA Autónomo', accent: '#06b6d4' },
+    { tipo: 'FIN', label: 'Fin', desc: 'Punto final', accent: '#ef4444' },
   ];
 
   connectorTypes: { tipo: TipoRuta; label: string; desc: string; dash: string }[] = [
@@ -173,14 +194,14 @@ export class DesignerComponent implements OnInit, OnDestroy {
       const currentBloqueados = this.nodosBloqueados();
       const newBloqueados = { ...currentBloqueados };
       let changed = false;
-      
+
       for (const nodeId in newBloqueados) {
         if (!activeUserIds.has(newBloqueados[nodeId].userId)) {
           delete newBloqueados[nodeId];
           changed = true;
         }
       }
-      
+
       if (changed) {
         this.nodosBloqueados.set(newBloqueados);
       }
@@ -199,56 +220,56 @@ export class DesignerComponent implements OnInit, OnDestroy {
     this.remoteUpdateDepth++;
     try {
       if (msg.type === 'NODE_EDITING') {
-      // msg.payload es el ID del nodo
-      const nodeId = msg.payload as string | null;
+        // msg.payload es el ID del nodo
+        const nodeId = msg.payload as string | null;
 
-      const currentBloqueados = { ...this.nodosBloqueados() };
-      // Limpiar bloqueos previos de este usuario
-      for (const key in currentBloqueados) {
-        if (currentBloqueados[key].userId === msg.colaborador.id) {
-          delete currentBloqueados[key];
-        }
-      }
-
-      // Aplicar nuevo bloqueo si está editando algo
-      if (nodeId) {
-        currentBloqueados[nodeId] = {
-          userId: msg.colaborador.id,
-          color: msg.colaborador.color,
-          nombre: msg.colaborador.nombre
-        };
-      }
-      this.nodosBloqueados.set(currentBloqueados);
-
-    } else if (msg.type === 'POLICY_UPDATED' && msg.payload && this.sel) {
-      // Sincronización completa: lanes, conexiones, colores, propiedades, etc.
-      const updated = msg.payload as PoliticaDTO;
-      // Solo aplicar si es la misma política abierta
-      if (updated.id === this.sel.id) {
-        // Preservar selecciones para restaurarlas después
-        const selNodeId = this.nodoSeleccionado?.id;
-        const selTransId = this.transicionSeleccionada?.id;
-        const selCalleId = this.calleSeleccionada?.id;
-
-        this.sel = JSON.parse(JSON.stringify(updated));
-        this.generateLayout();
-
-        // Restaurar selecciones
-        if (selNodeId) {
-          for (let ci = 0; ci < this.sel!.calles.length; ci++) {
-            const ai = this.sel!.calles[ci].actividades.findIndex(a => a.id === selNodeId);
-            if (ai >= 0) { this.nodoSeleccionado = this.sel!.calles[ci].actividades[ai]; this.editCalleIdx = ci; this.editActIdx = ai; break; }
+        const currentBloqueados = { ...this.nodosBloqueados() };
+        // Limpiar bloqueos previos de este usuario
+        for (const key in currentBloqueados) {
+          if (currentBloqueados[key].userId === msg.colaborador.id) {
+            delete currentBloqueados[key];
           }
         }
-        if (selTransId) { this.transicionSeleccionada = this.sel!.transiciones.find(t => t.id === selTransId) || null; }
-        if (selCalleId) {
-          const ci = this.sel!.calles.findIndex(c => c.id === selCalleId);
-          if (ci >= 0) { this.calleSeleccionada = this.sel!.calles[ci]; this.calleSelIdx = ci; }
-        }
 
-        this.showToast(`${msg.colaborador.nombre} actualizó el diagrama`, 'success');
+        // Aplicar nuevo bloqueo si está editando algo
+        if (nodeId) {
+          currentBloqueados[nodeId] = {
+            userId: msg.colaborador.id,
+            color: msg.colaborador.color,
+            nombre: msg.colaborador.nombre
+          };
+        }
+        this.nodosBloqueados.set(currentBloqueados);
+
+      } else if (msg.type === 'POLICY_UPDATED' && msg.payload && this.sel) {
+        // Sincronización completa: lanes, conexiones, colores, propiedades, etc.
+        const updated = msg.payload as PoliticaDTO;
+        // Solo aplicar si es la misma política abierta
+        if (updated.id === this.sel.id) {
+          // Preservar selecciones para restaurarlas después
+          const selNodeId = this.nodoSeleccionado?.id;
+          const selTransId = this.transicionSeleccionada?.id;
+          const selCalleId = this.calleSeleccionada?.id;
+
+          this.sel = JSON.parse(JSON.stringify(updated));
+          this.generateLayout();
+
+          // Restaurar selecciones
+          if (selNodeId) {
+            for (let ci = 0; ci < this.sel!.calles.length; ci++) {
+              const ai = this.sel!.calles[ci].actividades.findIndex(a => a.id === selNodeId);
+              if (ai >= 0) { this.nodoSeleccionado = this.sel!.calles[ci].actividades[ai]; this.editCalleIdx = ci; this.editActIdx = ai; break; }
+            }
+          }
+          if (selTransId) { this.transicionSeleccionada = this.sel!.transiciones.find(t => t.id === selTransId) || null; }
+          if (selCalleId) {
+            const ci = this.sel!.calles.findIndex(c => c.id === selCalleId);
+            if (ci >= 0) { this.calleSeleccionada = this.sel!.calles[ci]; this.calleSelIdx = ci; }
+          }
+
+          this.showToast(`${msg.colaborador.nombre} actualizó el diagrama`, 'success');
+        }
       }
-    }
     } catch (e) {
       console.error('Error procesando evento remoto:', e);
     } finally {
@@ -271,11 +292,11 @@ export class DesignerComponent implements OnInit, OnDestroy {
       this.fs.listarPorTenant(tid).subscribe(data => this.templates.set(data));
     }
   }
-templates = signal<FormularioTemplate[]>([]);
+  templates = signal<FormularioTemplate[]>([]);
   departamentos = signal<Departamento[]>([]);
-  
-  ngOnDestroy(): void { 
-    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer); 
+
+  ngOnDestroy(): void {
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
     this.colabSvc.desconectar();
   }
 
@@ -302,18 +323,19 @@ templates = signal<FormularioTemplate[]>([]);
       } else {
         this.filteredPoliticas = pols.filter(p => !p.proyectoId);
       }
+      this.cdr.detectChanges();
     });
   }
 
-  goBack(): void { 
+  goBack(): void {
     this.colabSvc.desconectar();
-    this.router.navigate(['/designer']); 
+    this.router.navigate(['/designer']);
   }
 
   // ── Selection ──
   seleccionar(p: PoliticaDTO): void {
     this.colabSvc.conectarRoom(p.id); // Conectarse a WS
-    
+
     // Re-fetch from server to get latest version
     this.politicaService.buscarPorId(p.id).subscribe({
       next: (fresh) => {
@@ -323,11 +345,12 @@ templates = signal<FormularioTemplate[]>([]);
         this.transicionSeleccionada = null;
         this.calleSeleccionada = null;
         this.generateLayout();
-        
+
         // Inicializar historial con el estado fresco
         this.historial = [];
         this.historialIdx = -1;
         this.pushHistorial();
+        this.cdr.detectChanges();
       },
       error: () => {
         // Fallback to cached version
@@ -337,6 +360,7 @@ templates = signal<FormularioTemplate[]>([]);
         this.transicionSeleccionada = null;
         this.calleSeleccionada = null;
         this.generateLayout();
+        this.cdr.detectChanges();
       }
     });
   }
@@ -386,12 +410,12 @@ templates = signal<FormularioTemplate[]>([]);
     const calcDepth = (nodeId: string, currentDepth: number, visited: Set<string>) => {
       if (visited.has(nodeId)) return; // Evitar ciclos infinitos
       visited.add(nodeId);
-      
+
       const existing = depths.get(nodeId) || 0;
       if (currentDepth > existing) {
         depths.set(nodeId, currentDepth);
       }
-      
+
       const outgoing = this.sel!.transiciones.filter(t => t.origenId === nodeId);
       outgoing.forEach(t => calcDepth(t.destinoId, currentDepth + 1, new Set(visited)));
     };
@@ -408,7 +432,7 @@ templates = signal<FormularioTemplate[]>([]);
         if (b.tipo === 'INICIO') return 1;
         if (a.tipo === 'FIN') return 1;
         if (b.tipo === 'FIN') return -1;
-        
+
         const da = depths.get(a.id) || 0;
         const db = depths.get(b.id) || 0;
         return da - db;
@@ -466,9 +490,9 @@ templates = signal<FormularioTemplate[]>([]);
         this.saveStatus.set('saved');
         setTimeout(() => { if (this.saveStatus() === 'saved') this.saveStatus.set('idle'); }, 2000);
       },
-      error: (e: any) => { 
+      error: (e: any) => {
         this.saveStatus.set('error');
-        this.showToast(e.error?.message || 'Error al guardar', 'error'); 
+        this.showToast(e.error?.message || 'Error al guardar', 'error');
       },
     });
   }
@@ -476,7 +500,7 @@ templates = signal<FormularioTemplate[]>([]);
   triggerAutoSave(): void {
     if (!this.sel || this.sel.estaActiva) return;
     if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
-    
+
     this.saveStatus.set('saving');
     this.autoSaveTimer = setTimeout(() => this.guardarPolitica(), 400); // Reducido de 800ms a 400ms
   }
@@ -593,16 +617,16 @@ templates = signal<FormularioTemplate[]>([]);
     this.pushHistorial();
     const depto = this.adminSvc.departamentos().find(d => d.id === this.nuevaCalleDeptoId);
     const nombre = this.nuevaCalleNombre.trim() || depto?.nombre || 'Nueva Calle';
-    
-    this.sel.calles.push({ 
-      id: crypto.randomUUID(), 
-      nombre, 
+
+    this.sel.calles.push({
+      id: crypto.randomUUID(),
+      nombre,
       departamentoId: this.nuevaCalleDeptoId,
-      orden: this.sel.calles.length, 
-      color: this.nuevaCalleColor, 
-      actividades: [] 
+      orden: this.sel.calles.length,
+      color: this.nuevaCalleColor,
+      actividades: []
     });
-    
+
     this.nuevaCalleNombre = '';
     this.nuevaCalleDeptoId = '';
     this.nuevaCalleColor = '#475569';
@@ -673,7 +697,7 @@ templates = signal<FormularioTemplate[]>([]);
     }
     // Formatear requisito con su tipo, ej: [Texto] Dirección
     const formatted = `${prefix} ${trimmed}`;
-    
+
     // Verificar si ya existe (sin importar el prefijo)
     const exists = this.sel.requisitosIniciales.some(r => this.getCleanReqName(r).toLowerCase() === trimmed.toLowerCase());
     if (exists) {
@@ -746,15 +770,15 @@ templates = signal<FormularioTemplate[]>([]);
     if (ci >= this.sel.calles.length) ci = 0;
 
     const names: Record<string, string> = { INICIO: 'Inicio', TAREA: 'Nueva Tarea', DECISION: 'Decisión', FORK: 'Fork', JOIN: 'Join', FIN: 'Fin', MERGE: 'Merge' };
-    const newAct: Actividad = { 
-      id: crypto.randomUUID(), 
-      nombre: names[tipo] || 'Nodo', 
-      tipo, 
-      esInicial: tipo === 'INICIO', 
-      esFinal: tipo === 'FIN', 
-      orden: this.sel.calles[ci].actividades.length, 
-      ancho: this.NW, 
-      alto: this.NH, 
+    const newAct: Actividad = {
+      id: crypto.randomUUID(),
+      nombre: names[tipo] || 'Nodo',
+      tipo,
+      esInicial: tipo === 'INICIO',
+      esFinal: tipo === 'FIN',
+      orden: this.sel.calles[ci].actividades.length,
+      ancho: this.NW,
+      alto: this.NH,
       fontSize: 'md',
       posX: undefined,
       posY: undefined
@@ -797,20 +821,20 @@ templates = signal<FormularioTemplate[]>([]);
     }));
   }
   addFormField(): void {
-    this.formFields.push({ 
-      key: `field_${Date.now()}`, 
-      label: '', 
-      type: 'text', 
+    this.formFields.push({
+      key: `field_${Date.now()}`,
+      label: '',
+      type: 'text',
       required: false,
       validations: {
         min: undefined,
         max: undefined
-      } 
+      }
     });
     this.saveFormFields();
     this.triggerAutoSave();
   }
-  removeFormField(i: number): void { 
+  removeFormField(i: number): void {
     this.formFields.splice(i, 1);
     this.saveFormFields();
     this.triggerAutoSave();
@@ -835,8 +859,14 @@ templates = signal<FormularioTemplate[]>([]);
   trackByConnId(index: number, item: any): string { return item.id; }
 
   showToast(msg: string, type: 'success' | 'error' | 'info'): void {
-    this.toastMsg = msg; this.toastType = type;
-    setTimeout(() => this.toastMsg = '', 3000);
+    this.toastMsg = msg;
+    this.toastType = type;
+    this.cdr.detectChanges();
+    const duration = type === 'error' ? 5000 : 3000;
+    setTimeout(() => {
+      this.toastMsg = '';
+      this.cdr.detectChanges();
+    }, duration);
   }
 
   getSalidasNodo(nodeId: string): Transicion[] {
@@ -865,7 +895,7 @@ templates = signal<FormularioTemplate[]>([]);
   startSimulation(): void {
     const politica = this.sel;
     if (!politica) return;
-    
+
     this.isSimulating = true;
     this.nodoSeleccionado = null;
     this.transicionSeleccionada = null;
@@ -874,7 +904,7 @@ templates = signal<FormularioTemplate[]>([]);
     this.simLog = ['Simulación y Análisis iniciados...'];
     this.showMlPanel = true;
     this.isAnalyzingMl = true;
-    
+
     // Ejecutar ML Analysis en backend
     this.mlSvc.analyze(politica).subscribe({
       next: (res) => {
@@ -883,9 +913,9 @@ templates = signal<FormularioTemplate[]>([]);
         const map: Record<string, AnalysisResult['findings'][0]> = {};
         res.findings.forEach(f => map[f.nodeId] = f);
         this.mlFindingsMap.set(map);
-        
+
         this.isAnalyzingMl = false;
-        
+
         const hasCritical = res.findings.some(f => f.severity === 'CRITICAL');
         if (!hasCritical) {
           this.mlSvc.simulate(politica, 1000).subscribe(simRes => {
@@ -914,12 +944,12 @@ templates = signal<FormularioTemplate[]>([]);
 
   avanzarSimulacion(nodeId: string): void {
     if (!this.isSimulating || !this.sel) return;
-    
+
     const act = this.getAllActividades().find(a => a.id === nodeId);
     if (!act || !this.activeSimNodes.includes(nodeId)) return;
 
     const trans = this.sel.transiciones.filter(t => t.origenId === nodeId);
-    
+
     if (trans.length === 0) {
       if (act.tipo === 'FIN') {
         this.simLog.push(`✓ ${act.nombre}: Flujo completado.`);
@@ -928,7 +958,7 @@ templates = signal<FormularioTemplate[]>([]);
         if (this.activeSimNodes.length === 0) {
           setTimeout(() => {
             if (confirm('Simulación terminada con éxito. ¿Deseas salir?')) {
-               this.stopSimulation();
+              this.stopSimulation();
             }
           }, 800);
         }
@@ -946,11 +976,11 @@ templates = signal<FormularioTemplate[]>([]);
     // Move forward automatically if not a decision
     const nextIds = trans.map(t => t.destinoId);
     this.activeSimNodes = [...this.activeSimNodes.filter(id => id !== nodeId), ...nextIds];
-    
+
     nextIds.forEach(nid => {
       const nextAct = this.getNombreNodo(nid);
       this.simLog.push(`${act.nombre} → ${nextAct}`);
-      
+
       // Recursive auto-advance for technical nodes (FORK, JOIN, MERGE)
       const targetAct = this.getAllActividades().find(a => a.id === nid);
       if (targetAct && (targetAct.tipo === 'FORK' || targetAct.tipo === 'JOIN' || targetAct.tipo === 'MERGE')) {
@@ -962,11 +992,11 @@ templates = signal<FormularioTemplate[]>([]);
   pickSimPath(transId: string): void {
     const t = this.sel?.transiciones.find(x => x.id === transId);
     if (!t) return;
-    
+
     // Remove the source node from active and add the target
     this.activeSimNodes = [...this.activeSimNodes.filter(id => id !== t.origenId), t.destinoId];
     this.simLog.push(`Decisión: [${t.etiqueta || 'Siguiente'}] → ${this.getNombreNodo(t.destinoId)}`);
-    
+
     // Recursive auto-advance if target is technical node
     const targetAct = this.getAllActividades().find(a => a.id === t.destinoId);
     if (targetAct && (targetAct.tipo === 'FORK' || targetAct.tipo === 'JOIN' || targetAct.tipo === 'MERGE')) {
@@ -1010,7 +1040,7 @@ templates = signal<FormularioTemplate[]>([]);
     if (this.isAiInitializing) return;
     this.isAiInitializing = true;
     this.isAiListening = true;
-    
+
     try {
       await this.aiSvc.empezarAEscuchar(
         (text, isFinal) => {
@@ -1074,7 +1104,7 @@ templates = signal<FormularioTemplate[]>([]);
         this.isAiProcessing = false;
         this.showToast('AI: ' + res.explicacion, 'info');
         this.aiSvc.hablar(res.explicacion);
-        
+
         // Ejecutar las acciones
         if (res.acciones && res.acciones.length > 0) {
           console.log('[AiAssistant] Ejecutando acciones:', res.acciones);
@@ -1083,7 +1113,7 @@ templates = signal<FormularioTemplate[]>([]);
           }
           // Guardar en el historial DESPUÉS de aplicar todas las acciones de la IA
           this.pushHistorial();
-          
+
           this.generateLayout();
           this.triggerAutoSave();
           this.broadcastPolicyState();
@@ -1123,11 +1153,11 @@ templates = signal<FormularioTemplate[]>([]);
             const idx = sel.calles.findIndex(c => c.nombre.toLowerCase().includes((acc.params.calleNombre as string).toLowerCase()));
             if (idx >= 0) calleIdx = idx;
           }
-          
+
           if (sel.calles.length === 0) {
             sel.calles.push({ id: crypto.randomUUID(), nombre: 'Defecto', departamentoId: '', orden: 0, color: '#475569', actividades: [] });
           }
-          
+
           const tipo: TipoActividad = acc.params.tipo || 'TAREA';
           const newAct: Actividad = {
             id: crypto.randomUUID(),
@@ -1136,8 +1166,8 @@ templates = signal<FormularioTemplate[]>([]);
             esInicial: tipo === 'INICIO',
             esFinal: tipo === 'FIN',
             orden: sel.calles[calleIdx].actividades.length,
-            ancho: this.NW, 
-            alto: this.NH, 
+            ancho: this.NW,
+            alto: this.NH,
             fontSize: 'md',
             posX: undefined,
             posY: undefined
@@ -1148,7 +1178,7 @@ templates = signal<FormularioTemplate[]>([]);
         case 'CONECTAR_NODOS': {
           const oName = (acc.params.origenNombre as string || '').toLowerCase();
           const dName = (acc.params.destinoNombre as string || '').toLowerCase();
-          
+
           let oNode: Actividad | null = null;
           let dNode: Actividad | null = null;
           for (const c of sel.calles) {
@@ -1183,7 +1213,7 @@ templates = signal<FormularioTemplate[]>([]);
         case 'MODIFICAR_NODO': {
           const oldName = (acc.params.nombreActual as string || '').toLowerCase();
           const newName = acc.params.nuevoNombre as string || 'Nodo Renombrado';
-          
+
           for (const c of sel.calles) {
             const act = c.actividades.find(a => a.nombre.toLowerCase().includes(oldName));
             if (act) {
@@ -1246,7 +1276,7 @@ templates = signal<FormularioTemplate[]>([]);
         case 'REORDENAR_CALLES': {
           const names = acc.params.nombresOrdenados as string[];
           if (!names || !Array.isArray(names)) break;
-          
+
           const newCalles: Calle[] = [];
           for (const n of names) {
             const lane = sel.calles.find(c => c.nombre.toLowerCase().includes(n.toLowerCase()));
@@ -1311,7 +1341,7 @@ templates = signal<FormularioTemplate[]>([]);
           const nName = (acc.params.nombreNodo as string || '').toLowerCase().trim();
           const x = acc.params.x;
           const y = acc.params.y;
-          
+
           for (const c of sel.calles) {
             const act = c.actividades.find(a => a.nombre.toLowerCase().includes(nName));
             if (act) {
@@ -1381,4 +1411,156 @@ templates = signal<FormularioTemplate[]>([]);
   }
 
   getDeptos() { return this.adminSvc.departamentos(); }
+
+  toggleHeatmap(): void {
+    const next = !this.showHeatmap();
+    this.showHeatmap.set(next);
+    if (next && this.sel?.id) {
+      this.mlSvc.getHeatmap(this.sel.id).subscribe({
+        next: (res) => {
+          const map: Record<string, any> = {};
+          for (const n of res?.nodes || []) map[n.nodeId] = n;
+          this.heatmapMap.set(map);
+          this.showToast('Mapa de calor Process Mining actualizado', 'success');
+        },
+        error: () => this.showToast('No se pudo cargar el mapa de calor en vivo', 'error'),
+      });
+    }
+  }
+
+  onPdfNormativoSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.pdfNormativoFile = input.files?.[0] || null;
+    this.pdfErrorMsg = '';
+  }
+
+  private iniciarProgresoPdf(): void {
+    this.detenerProgresoPdf();
+    this.pdfGenProgress = 18;
+    this.pdfGenStep = 1;
+    this.pdfGenStatusText = 'Extrayendo texto y estructura del documento...';
+    const etapas = [
+      { ms: 1200, pct: 44, step: 2, txt: 'Analizando departamentos, roles y tiempos SLA con IA...' },
+      { ms: 3200, pct: 70, step: 3, txt: 'Diseñando compuertas lógicas, formularios y transiciones...' },
+      { ms: 6500, pct: 86, step: 4, txt: 'Validando topología del flujo para el Diseñador BPM...' },
+    ];
+    this.pdfGenTimer = etapas.map(e =>
+      setTimeout(() => {
+        if (!this.isGeneratingPdfWorkflow) return;
+        this.pdfGenProgress = e.pct;
+        this.pdfGenStep = e.step;
+        this.pdfGenStatusText = e.txt;
+        this.cdr.markForCheck();
+      }, e.ms)
+    );
+  }
+
+  private detenerProgresoPdf(): void {
+    if (Array.isArray(this.pdfGenTimer)) {
+      this.pdfGenTimer.forEach((t: any) => clearTimeout(t));
+    }
+    this.pdfGenTimer = null;
+  }
+
+  generarFlujoDesdePdf(): void {
+    if (this.isGeneratingPdfWorkflow) return;
+    this.pdfErrorMsg = '';
+    if (!this.pdfNormativoFile && !this.pdfNormativoTexto.trim()) {
+      this.pdfErrorMsg = 'Adjunta un archivo PDF/TXT o pega el texto del reglamento.';
+      this.showToast(this.pdfErrorMsg, 'error');
+      return;
+    }
+    const tid = this.auth.usuario()?.tenantId;
+    if (!tid) return;
+
+    const nombreSolicitado = this.pdfNombreProceso.trim();
+    this.isGeneratingPdfWorkflow = true;
+    this.iniciarProgresoPdf();
+
+    const fd = new FormData();
+    if (this.pdfNormativoFile) fd.append('file', this.pdfNormativoFile);
+    fd.append('texto_normativo', this.pdfNormativoTexto || '');
+    fd.append('nombre_proceso', nombreSolicitado);
+
+    this.mlSvc.generateWorkflowFromPdf(fd).subscribe({
+      next: (res) => {
+        const gen = res?.politica;
+        if (!gen) {
+          this.detenerProgresoPdf();
+          this.isGeneratingPdfWorkflow = false;
+          this.pdfErrorMsg = 'La IA no devolvió una estructura válida.';
+          this.showToast(this.pdfErrorMsg, 'error');
+          return;
+        }
+        this.pdfGenProgress = 94;
+        this.pdfGenStep = 4;
+        this.pdfGenStatusText = 'Guardando política BPM en MongoDB Atlas...';
+        this.cdr.detectChanges();
+
+        const payload: any = {
+          tenantId: tid,
+          nombre: nombreSolicitado || gen.nombre || 'Proceso Normativo IA',
+          descripcion: gen.descripcion || 'Generado desde PDF normativo',
+          calles: gen.calles || [],
+          transiciones: gen.transiciones || [],
+          requisitosIniciales: gen.requisitosIniciales || [],
+        };
+        if (this.projectId) payload.proyectoId = this.projectId;
+        this.politicaService.crear(payload).subscribe({
+          next: (created) => {
+            this.detenerProgresoPdf();
+            this.pdfGenProgress = 100;
+            this.isGeneratingPdfWorkflow = false;
+            this.showPdfImportModal = false;
+            this.pdfErrorMsg = '';
+            this.pdfNormativoFile = null;
+            this.pdfNormativoTexto = '';
+            this.pdfNombreProceso = '';
+            this.cargarPoliticas();
+            this.seleccionar(created);
+            this.showToast(`Flujo "${created.nombre}" generado (${res?.source === 'llm' ? 'IA LLM' : 'Plantilla Normativa'})`, 'success');
+            this.cdr.detectChanges();
+          },
+          error: (err) => {
+            this.detenerProgresoPdf();
+            this.isGeneratingPdfWorkflow = false;
+            this.pdfErrorMsg = err.error?.message || 'Error guardando el flujo generado.';
+            this.showToast(this.pdfErrorMsg, 'error');
+            this.cdr.detectChanges();
+          },
+        });
+      },
+      error: (err) => {
+        this.detenerProgresoPdf();
+        this.isGeneratingPdfWorkflow = false;
+        this.pdfErrorMsg = err.error?.detail || err.error?.message || 'El documento fue rechazado o no contiene un proceso BPM válido.';
+        this.showToast(this.pdfErrorMsg, 'error');
+        this.cdr.detectChanges();
+      },
+    });
+  }
+
+  abrirWhatIfModal(): void {
+    if (!this.sel) return;
+    this.whatIfBaselineId = this.sel.id;
+    this.whatIfResult = null;
+    this.showWhatIfModal = true;
+    this.ejecutarWhatIf();
+  }
+
+  ejecutarWhatIf(): void {
+    if (!this.sel) return;
+    this.isRunningWhatIf = true;
+    this.mlSvc.simulateWhatIf(this.sel, this.whatIfBaselineId || this.sel.id, 500).subscribe({
+      next: (res) => {
+        this.whatIfResult = res;
+        this.isRunningWhatIf = false;
+        this.cdr.detectChanges();
+      },
+      error: () => {
+        this.isRunningWhatIf = false;
+        this.showToast('Error ejecutando simulación What-If', 'error');
+      },
+    });
+  }
 }

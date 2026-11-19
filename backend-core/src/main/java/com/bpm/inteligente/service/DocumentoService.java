@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -51,6 +52,9 @@ public class DocumentoService {
     /** Secreto para autenticación inter-servicios */
     @Value("${ai.microservice.secret:dev_secret_local_only}")
     private String aiApiSecret;
+
+    @Value("${stripe.frontend-url:http://localhost:4200}")
+    private String frontendUrl;
 
     /**
      * Sube un nuevo documento a S3 y lo registra en MongoDB.
@@ -250,17 +254,23 @@ public class DocumentoService {
     }
 
     /**
-     * Registra un documento pre-existente en AWS S3 en MongoDB.
+     * Registra un documento pre-existente en AWS S3 en MongoDB, evitando duplicados
+     * cuando el archivo ya fue registrado durante /api/archivos/upload y moviendo
+     * archivos huérfanos en raíz S3 hacia la carpeta organizada del trámite.
      */
     @Transactional
     public DocumentoVersionado registrarDocumentoPreexistente(
-            String tramiteId, 
-            String nombreOriginal, 
-            String s3Key, 
-            String contentType, 
+            String tramiteId,
+            String nombreOriginal,
+            String s3Key,
+            String contentType,
             Usuario usuario) {
-        log.info("Registrando documento S3 preexistente: {} para el tramite: {}", nombreOriginal, tramiteId);
-        
+        log.info("Registrando documento S3 preexistente: {} (ref: {}) para el tramite: {}", nombreOriginal, s3Key, tramiteId);
+
+        if (s3Key == null || s3Key.isBlank()) {
+            throw new BusinessRuleException("La referencia/s3Key del documento no puede ser vacía.");
+        }
+
         Tramite tramite = tramiteRepo.findById(tramiteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tramite", "id", tramiteId));
 
@@ -268,22 +278,84 @@ public class DocumentoService {
             validarMultiTenant(tramite, usuario);
         }
 
+        // 1. Si s3Key en realidad es el ID de un DocumentoVersionado ya existente (p.ej. al completar tarea), evitar duplicar
+        Optional<DocumentoVersionado> existingById = documentoRepo.findById(s3Key);
+        if (existingById.isPresent()) {
+            DocumentoVersionado existing = existingById.get();
+            if (existing.getTramiteId() == null || existing.getTramiteId().isBlank() || "GENERAL".equals(existing.getTramiteId())) {
+                existing.setTramiteId(tramiteId);
+                existing.setActualizadoEn(Instant.now());
+                existing = documentoRepo.save(existing);
+            }
+            log.info("Documento {} ya estaba registrado con ID {}, omitiendo creación duplicada.", nombreOriginal, existing.getId());
+            return existing;
+        }
+
+        // 2. Evitar duplicado si ya existe un documento activo para el trámite apuntando a la misma s3Key
+        List<DocumentoVersionado> docsTramite = documentoRepo.findByTramiteIdAndEstado(tramiteId, "ACTIVO");
+        for (DocumentoVersionado existing : docsTramite) {
+            boolean matchesKey = existing.getHistorial() != null && existing.getHistorial().stream()
+                    .anyMatch(r -> Objects.equals(s3Key, r.getS3Key()));
+            if (matchesKey) {
+                log.info("Documento con s3Key {} ya existe para el trámite {}, reutilizando ID {}.", s3Key, tramiteId, existing.getId());
+                return existing;
+            }
+        }
+
+        String safeName = (nombreOriginal != null && !nombreOriginal.isBlank()) ? nombreOriginal : s3Key;
+        String resolvedMime = FileMediaUtils.resolveContentType(safeName, contentType);
+        String finalS3Key = s3Key;
+        byte[] downloadedBytes = null;
+
+        // 3. Si el archivo fue subido antes del trámite (prerrequisitos_temporales o ruta sin estructura legible), organizarlo bajo tenants/... en S3
+        if (s3StorageService.objectExists(s3Key)) {
+            downloadedBytes = s3StorageService.downloadFile(s3Key);
+            if (!s3KeyBuilder.isCanonicalHumanKey(s3Key)) {
+                String organizedKey = s3KeyBuilder.buildKey(tramite, "v1_" + safeName);
+                s3StorageService.uploadFile(organizedKey, downloadedBytes, resolvedMime);
+                if (!organizedKey.equals(s3Key)) {
+                    try {
+                        s3StorageService.deleteFile(s3Key);
+                    } catch (Exception ex) {
+                        log.warn("No se pudo eliminar key temporal {} tras mover a {}: {}", s3Key, organizedKey, ex.getMessage());
+                    }
+                }
+                finalS3Key = organizedKey;
+                log.info("Archivo movido en S3 de key temporal {} -> {}", s3Key, finalS3Key);
+            }
+        } else {
+            log.warn("El objeto S3 {} no fue encontrado en el bucket {} al registrar en MongoDB.", s3Key, s3StorageService.getBucketName());
+        }
+
+        String sha256 = (downloadedBytes != null && downloadedBytes.length > 0)
+                ? FileMediaUtils.sha256Hex(downloadedBytes)
+                : null;
+        long tamanoBytes = downloadedBytes != null ? downloadedBytes.length : 0L;
+
         DocumentoVersionado.Revision revision = DocumentoVersionado.Revision.builder()
                 .version(1)
-                .s3Key(s3Key)
-                .s3Url(s3StorageService.generatePresignedUrl(s3Key))
+                .s3Key(finalS3Key)
+                .s3Url(s3StorageService.generatePresignedUrl(finalS3Key))
                 .accion(AccionDocumento.CREACION)
                 .usuarioId(usuario != null ? usuario.getId() : "sistema")
-                .usuarioNombre(usuario != null ? (usuario.getNombre() + " " + usuario.getApellido()) : "Sistema")
+                .usuarioNombre(usuario != null ? (usuario.getNombre() + " " + usuario.getApellido()).trim() : "Sistema / Portal")
                 .rolUsuario(usuario != null ? usuario.getRol() : null)
                 .timestamp(Instant.now())
+                .sha256Hash(sha256)
                 .build();
 
         DocumentoVersionado documento = DocumentoVersionado.builder()
                 .id(UUID.randomUUID().toString())
                 .tramiteId(tramiteId)
                 .tenantId(tramite.getTenantId())
-                .nombreOriginal(nombreOriginal)
+                .nombreOriginal(safeName)
+                .tipoMime(resolvedMime)
+                .tamanoBytes(tamanoBytes)
+                .clasificacion("GENERAL")
+                .origen("SUBIDA_TRAMITE")
+                .creadoPorUsuarioId(usuario != null ? usuario.getId() : null)
+                .departamentoOrigenId(usuario != null ? usuario.getDepartamentoId() : null)
+                .permisos(usuario != null ? permissionService.buildDefaultPermissions(usuario, "GENERAL") : new ArrayList<>())
                 .versionActual(1)
                 .historial(new ArrayList<>(List.of(revision)))
                 .creadoEn(Instant.now())
@@ -414,17 +486,40 @@ public class DocumentoService {
             log.error("Error al enviar notificación WebSocket de bloqueo: {}", e.getMessage());
         }
 
-        // 3. Invocar al microservicio WeasyPrint de FastAPI para compilar el HTML a PDF
+        String finalDocId = UUID.randomUUID().toString();
+
+        // 3. Invocar al microservicio WeasyPrint de FastAPI para compilar el HTML a PDF con Sello QR
         byte[] pdfBytes;
         try {
             String url = aiMicroserviceUrl + "/api/ai/documentos/compilar-pdf";
-            Map<String, String> requestBody = Map.of("contenido_html", borrador.getContenidoHtml());
+            List<RegistroActividad> registrosTramite = registroRepo.findByTramiteId(tramiteId);
+            List<Map<String, Object>> firmantes = new ArrayList<>();
+            if (registrosTramite != null) {
+                for (RegistroActividad reg : registrosTramite) {
+                    if (reg.getHashFirma() != null && !reg.getHashFirma().isBlank()) {
+                        firmantes.add(Map.of(
+                                "nombre", reg.getFirmanteNombre() != null ? reg.getFirmanteNombre() : (reg.getEjecutadoPor() != null ? reg.getEjecutadoPor() : "Funcionario"),
+                                "actividad", reg.getActividadNombre() != null ? reg.getActividadNombre() : "Aprobación",
+                                "fecha", reg.getFirmadoEn() != null ? reg.getFirmadoEn().toString() : "",
+                                "hashFirma", reg.getHashFirma()
+                        ));
+                    }
+                }
+            }
+
+            Map<String, Object> requestBody = new java.util.HashMap<>();
+            requestBody.put("contenido_html", borrador.getContenidoHtml());
+            requestBody.put("tramite_id", tramiteId);
+            requestBody.put("codigo_seguimiento", tramite.getCodigoSeguimiento() != null ? tramite.getCodigoSeguimiento() : tramiteId);
+            requestBody.put("documento_id", finalDocId);
+            requestBody.put("verify_url", (frontendUrl != null ? frontendUrl : "http://localhost:4200") + "/tracking/verify/" + finalDocId);
+            requestBody.put("firmantes", firmantes);
             log.info("Llamando a microservicio WeasyPrint en: {}", url);
 
             org.springframework.http.HttpHeaders headers = new org.springframework.http.HttpHeaders();
             headers.setContentType(org.springframework.http.MediaType.APPLICATION_JSON);
             headers.set("X-API-Secret", aiApiSecret);
-            org.springframework.http.HttpEntity<Map<String, String>> entity = new org.springframework.http.HttpEntity<>(requestBody, headers);
+            org.springframework.http.HttpEntity<Map<String, Object>> entity = new org.springframework.http.HttpEntity<>(requestBody, headers);
 
             pdfBytes = restTemplate.postForObject(url, entity, byte[].class);
             if (pdfBytes == null || pdfBytes.length == 0) {
@@ -473,10 +568,17 @@ public class DocumentoService {
                 .build();
 
         DocumentoVersionado documento = DocumentoVersionado.builder()
-                .id(UUID.randomUUID().toString())
+                .id(finalDocId)
                 .tramiteId(tramiteId)
                 .tenantId(tramite.getTenantId())
                 .nombreOriginal(nombreOriginal)
+                .tipoMime("application/pdf")
+                .tamanoBytes((long) pdfBytes.length)
+                .clasificacion("GENERAL")
+                .origen("COMPILACION_BORRADOR")
+                .creadoPorUsuarioId(usuario != null ? usuario.getId() : null)
+                .departamentoOrigenId(usuario != null ? usuario.getDepartamentoId() : null)
+                .permisos(usuario != null ? permissionService.buildDefaultPermissions(usuario, "GENERAL") : new ArrayList<>())
                 .versionActual(1)
                 .historial(new ArrayList<>(List.of(revision)))
                 .creadoEn(Instant.now())

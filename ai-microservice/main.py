@@ -24,6 +24,9 @@ from app.api.endpoints.assistant import router as assistant_router
 from app.api.endpoints.chatbot import router as chatbot_router
 from app.api.endpoints.ml import router as ml_router
 from app.api.endpoints.audio import router as audio_router
+from app.api.endpoints.vision import router as vision_router
+from app.api.endpoints.workflow_gen import router as workflow_gen_router
+from app.api.endpoints.rag import router as rag_router
 
 app = FastAPI(
     title="BPM Inteligente — AI Microservice",
@@ -36,6 +39,9 @@ app.include_router(assistant_router, prefix="/api/ai")
 app.include_router(chatbot_router, prefix="/api/ai")
 app.include_router(ml_router, prefix="/api/ai")
 app.include_router(audio_router, prefix="/api/ai")
+app.include_router(vision_router, prefix="/api/ai")
+app.include_router(workflow_gen_router, prefix="/api/ai")
+app.include_router(rag_router, prefix="/api/ai")
 
 # ── CORS ─────────────────────────────────────────────────────────
 _cors_origins = [
@@ -91,12 +97,24 @@ async def health_check():
 # ── Compilación de PDF (Documentos) ──────────────────────────────
 class CompilarPdfRequest(BaseModel):
     contenido_html: str
+    tramite_id: str | None = None
+    codigo_seguimiento: str | None = None
+    documento_id: str | None = None
+    verify_url: str | None = None
+    firmantes: list[dict] | None = None
 
 @app.post("/api/ai/documentos/compilar-pdf")
 async def compilar_pdf(req: CompilarPdfRequest):
     try:
         from pdf_compiler import compilar_html_a_pdf
-        pdf_bytes = compilar_html_a_pdf(req.contenido_html)
+        pdf_bytes = compilar_html_a_pdf(
+            req.contenido_html,
+            tramite_id=req.tramite_id,
+            codigo_seguimiento=req.codigo_seguimiento,
+            documento_id=req.documento_id,
+            verify_url=req.verify_url,
+            firmantes=req.firmantes,
+        )
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
@@ -114,35 +132,39 @@ async def compilar_pdf(req: CompilarPdfRequest):
 # ── ONNX Runtime Models (Fase 5 Startup Loader) ───────────────────
 @app.on_event("startup")
 async def load_tf_models():
-    import logging
-    try:
-        import onnxruntime as ort
-        import pickle
-        import os
-        
-        models_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
-        routing_path = os.path.join(models_dir, "routing_multi_output.onnx")
-        anomaly_path = os.path.join(models_dir, "anomaly_autoencoder.onnx")
-        prep_path = os.path.join(models_dir, "preprocessing_pipeline.pkl")
-        
-        if os.path.exists(routing_path) and os.path.exists(anomaly_path) and os.path.exists(prep_path):
-            sess_opts = ort.SessionOptions()
-            sess_opts.intra_op_num_threads = 1
-            sess_opts.inter_op_num_threads = 1
+    import asyncio
+    def _load():
+        import logging
+        try:
+            import onnxruntime as ort
+            import pickle
+            import os
             
-            config.ort_routing_session = ort.InferenceSession(routing_path, sess_opts)
-            config.ort_anomaly_session = ort.InferenceSession(anomaly_path, sess_opts)
+            models_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+            routing_path = os.path.join(models_dir, "routing_multi_output.onnx")
+            anomaly_path = os.path.join(models_dir, "anomaly_autoencoder.onnx")
+            prep_path = os.path.join(models_dir, "preprocessing_pipeline.pkl")
             
-            config.ort_routing_input_name = config.ort_routing_session.get_inputs()[0].name
-            config.ort_anomaly_input_name = config.ort_anomaly_session.get_inputs()[0].name
-            
-            with open(prep_path, "rb") as f:
-                config.tf_preprocessing = pickle.load(f)
-            logging.info("✅ ONNX Models Loaded Successfully with ONNX Runtime.")
-        else:
-            logging.warning("⚠️ ONNX Models not found. Run conversion or train them first.")
-    except Exception as e:
-        logging.error(f"❌ Error loading ONNX models: {e}")
+            if os.path.exists(routing_path) and os.path.exists(anomaly_path) and os.path.exists(prep_path):
+                sess_opts = ort.SessionOptions()
+                sess_opts.intra_op_num_threads = 1
+                sess_opts.inter_op_num_threads = 1
+                
+                config.ort_routing_session = ort.InferenceSession(routing_path, sess_opts)
+                config.ort_anomaly_session = ort.InferenceSession(anomaly_path, sess_opts)
+                
+                config.ort_routing_input_name = config.ort_routing_session.get_inputs()[0].name
+                config.ort_anomaly_input_name = config.ort_anomaly_session.get_inputs()[0].name
+                
+                with open(prep_path, "rb") as f:
+                    config.tf_preprocessing = pickle.load(f)
+                logging.info("✅ ONNX Models Loaded Successfully with ONNX Runtime.")
+            else:
+                logging.warning("⚠️ ONNX Models not found. Run conversion or train them first.")
+        except Exception as e:
+            logging.error(f"❌ Error loading ONNX models: {e}")
+
+    asyncio.create_task(asyncio.to_thread(_load))
 
 
 if __name__ == "__main__":

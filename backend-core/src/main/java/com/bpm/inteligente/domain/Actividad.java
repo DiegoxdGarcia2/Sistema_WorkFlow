@@ -40,6 +40,21 @@ public class Actividad {
 
     private String plantillaId;
 
+    /** SLA máximo en minutos para la actividad (opcional, para monitoreo Watchdog) */
+    private Integer slaMinutos;
+
+    /** Si la actividad requiere firma electrónica (rúbrica o PIN) al completarse */
+    @Builder.Default
+    private boolean requiereFirmaElectronica = false;
+
+    /** Configuración para nodos automáticos WEBHOOK */
+    private String webhookUrl;
+    private String webhookMetodo;
+    private Map<String, String> webhookHeaders;
+
+    /** Prompt/instrucción de sistema para nodos automáticos AGENTE_IA */
+    private String agenteIaInstruccion;
+
     @Builder.Default
     private java.util.List<String> documentosRequeridos = new java.util.ArrayList<>();
 }

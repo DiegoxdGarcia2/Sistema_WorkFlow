@@ -49,9 +49,27 @@ public class MlAnalysisController {
         return ResponseEntity.ok(result);
     }
 
+    @PostMapping("/what-if")
+    public ResponseEntity<AnalysisResultDTO.WhatIfComparisonResult> simulateWhatIf(@RequestBody WhatIfRequest request) {
+        return ResponseEntity.ok(mlAnalysisService.simularWhatIf(
+                request.getPoliticaPropuesta(), request.getPoliticaBaselineId(), request.getInstances()));
+    }
+
+    @GetMapping("/heatmap/{politicaId}")
+    public ResponseEntity<AnalysisResultDTO.HeatmapResult> getHeatmap(@PathVariable String politicaId) {
+        return ResponseEntity.ok(mlAnalysisService.obtenerMapaCalor(politicaId));
+    }
+
     @Data
     public static class SimulationRequest {
         private PoliticaDTO politica;
         private int instances = 1000;
+    }
+
+    @Data
+    public static class WhatIfRequest {
+        private PoliticaDTO politicaPropuesta;
+        private String politicaBaselineId;
+        private int instances = 500;
     }
 }

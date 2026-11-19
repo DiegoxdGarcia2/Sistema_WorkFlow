@@ -95,7 +95,7 @@ export class AdminService {
 
   cancelarTramite(id: string): Observable<any> {
     const url = `${this.baseUrl}/tramites/${id}/cancelar`;
-    console.log('🚀 Enviando POST a:', url);
+    console.log('Enviando POST a:', url);
     return this.http.post<any>(url, {});
   }
 
@@ -127,6 +127,10 @@ export class AdminService {
     return this.http.get<AuditLogDTO[]>(`${this.baseUrl}/audit/tenant/${tenantId}`, { params }).pipe(
       tap(d => this.auditLogs.set(d))
     );
+  }
+
+  verificarIntegridadAuditChain(tenantId: string): Observable<any> {
+    return this.http.get<any>(`${this.baseUrl}/audit/tenant/${tenantId}/verify-chain`);
   }
 
   exportarAuditLogExcel(tenantId: string, params: any): Observable<Blob> {

@@ -127,11 +127,11 @@ export class ColaboracionService {
     this.cachedUserId = this.getMe().id;
 
     this.client.onWebSocketClose = (evt) => {
-      console.warn('⚠️ [WebSocket] Conexión cerrada. Code:', evt.code, 'Reason:', evt.reason);
+      console.warn('[WebSocket] Conexión cerrada. Code:', evt.code, 'Reason:', evt.reason);
     };
 
     this.client.onConnect = () => {
-      console.log('🔗 [Colaboración] Conectado a sala:', politicaId);
+      console.log('[Colaboración] Conectado a sala:', politicaId);
       
       // Suscribirse a la sala con filtro de eco
       this.client?.subscribe('/topic/politica/' + politicaId, (message: Message) => {
@@ -157,9 +157,9 @@ export class ColaboracionService {
     };
 
     this.client.onStompError = (frame) => {
-      console.error('❌ [STOMP] Error:', frame.headers['message']);
+      console.error('[STOMP] Error:', frame.headers['message']);
       if (frame.headers['message']?.includes('401') || frame.headers['message']?.includes('Unauthorized')) {
-        console.warn('🔐 Token JWT inválido en WebSocket. Re-login requerido.');
+        console.warn('Token JWT inválido en WebSocket. Re-login requerido.');
         this.authSvc.logout();
       }
     };
@@ -303,11 +303,11 @@ export class ColaboracionService {
     });
 
     this.clientDoc.onWebSocketClose = (evt) => {
-      console.warn('⚠️ [WebSocket-Doc] Conexión cerrada. Code:', evt.code);
+      console.warn('[WebSocket-Doc] Conexión cerrada. Code:', evt.code);
     };
 
     this.clientDoc.onConnect = () => {
-      console.log('🔗 [Colaboración-Doc] Conectado a sala:', docId);
+      console.log('[Colaboración-Doc] Conectado a sala:', docId);
       
       this.clientDoc?.subscribe('/topic/documento/' + docId, (message: Message) => {
         if (message.body) {

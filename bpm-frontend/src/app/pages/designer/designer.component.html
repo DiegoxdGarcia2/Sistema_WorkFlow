@@ -23,6 +23,11 @@
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
         Nueva Politica
       </button>
+      <button (click)="showPdfImportModal = true; pdfErrorMsg = ''"
+              class="w-full mt-2 px-4 py-2 text-[11px] font-bold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer">
+        <span class="material-symbols-outlined text-sm">upload_file</span>
+        Importar Flujo desde PDF (IA)
+      </button>
     </div>
 
     <!-- Scrollable Content -->
@@ -69,6 +74,8 @@
                 <path *ngIf="tool.tipo==='DECISION'" d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0L12 14l-2.6 2.6a2 2 0 0 1-2.8 0L2 12l4.6-4.6a2 2 0 0 1 2.8 0L12 10l2.6-2.6a2 2 0 0 1 2.8 0Z"/>
                 <path *ngIf="tool.tipo==='FORK'" d="M7 7l10 10M17 7l-5 5"/>
                 <path *ngIf="tool.tipo==='JOIN'" d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path *ngIf="tool.tipo==='JOIN'" d="M21 3v5h-5"/><path *ngIf="tool.tipo==='JOIN'" d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path *ngIf="tool.tipo==='JOIN'" d="M3 21v-5h5"/>
+                <path *ngIf="tool.tipo==='WEBHOOK'" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path *ngIf="tool.tipo==='WEBHOOK'" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                <path *ngIf="tool.tipo==='AGENTE_IA'" d="M12 8V4H8"/><rect *ngIf="tool.tipo==='AGENTE_IA'" width="16" height="12" x="4" y="8" rx="2"/>
               </svg>
             </div>
             <div><p class="text-[11px] font-semibold text-slate-300">{{ tool.label }}</p><p class="text-[9px] text-slate-600">{{ tool.desc }}</p></div>
@@ -161,6 +168,15 @@
         </div>
 
         <div class="flex items-center gap-2">
+          <button (click)="toggleHeatmap()" class="px-3 py-1.5 rounded text-[11px] font-bold transition-colors flex items-center gap-1.5 border cursor-pointer"
+                  [ngClass]="showHeatmap() ? 'bg-orange-500/20 border-orange-500/40 text-orange-300' : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'">
+            <span class="material-symbols-outlined text-sm">local_fire_department</span>
+            Calor
+          </button>
+          <button (click)="abrirWhatIfModal()" class="px-3 py-1.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 rounded text-[11px] font-bold transition-colors flex items-center gap-1.5 cursor-pointer">
+            <span class="material-symbols-outlined text-sm">balance</span>
+            What-If
+          </button>
           <button (click)="resetAnchors()" class="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded text-[11px] font-medium transition-colors flex items-center gap-2 text-slate-300">
             <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>
             Auto-Acomodar
@@ -193,6 +209,8 @@
       [activeSimNodes]="activeSimNodes"
       [isSimulating]="isSimulating"
       [mlFindingsMap]="mlFindingsMap()"
+      [showHeatmap]="showHeatmap()"
+      [heatmapMap]="heatmapMap()"
       [(connMode)]="connMode"
       (onSave)="triggerAutoSave()"
       (onBroadcast)="broadcastPolicyState()"
@@ -202,7 +220,7 @@
     </app-designer-canvas>
 
     <!-- Global designer overlays -->
-    <div *ngIf="toastMsg" class="toast fixed top-20 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-xl border shadow-2xl text-xs font-semibold animate-in fade-in slide-in-from-top-4 duration-300"
+    <div *ngIf="toastMsg" class="toast fixed top-20 left-1/2 -translate-x-1/2 z-[200] px-5 py-2.5 rounded-xl border shadow-2xl text-xs font-semibold animate-in fade-in slide-in-from-top-4 duration-300"
          [ngClass]="toastType === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-red-500/10 border-red-500/30 text-red-400'">
       {{ toastMsg }}
     </div>
@@ -314,7 +332,9 @@
     <div class="w-full max-w-5xl max-h-[90vh] glass rounded-[3rem] shadow-2xl flex flex-col overflow-hidden relative border border-white/10 animate-in zoom-in duration-300">
       <div class="p-8 border-b border-white/5 flex items-center justify-between bg-slate-900/50">
         <div class="flex items-center gap-4">
-          <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center text-2xl text-indigo-400 border border-indigo-500/20">📋</div>
+          <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 flex items-center justify-center text-indigo-400 border border-indigo-500/20">
+            <span class="material-symbols-outlined text-2xl">fact_check</span>
+          </div>
           <div>
             <h2 class="text-xl font-black text-white">Gestor de Plantillas</h2>
             <p class="text-xs text-slate-500 font-bold uppercase tracking-widest mt-0.5">Define estructuras reutilizables para tus actividades</p>
@@ -395,5 +415,124 @@
       <svg *ngIf="!showAiAssistant" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
       <svg *ngIf="showAiAssistant" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
     </button>
+  </div>
+
+  <!-- MODAL: GENERADOR DE FLUJO DESDE PDF NORMATIVO -->
+  <div *ngIf="showPdfImportModal" class="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div class="w-full max-w-lg rounded-3xl border border-cyan-500/30 bg-slate-900 p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-black text-white flex items-center gap-2">
+            <span class="material-symbols-outlined text-lg text-cyan-400">upload_file</span>
+            Generar Workflow desde Reglamento PDF
+          </h3>
+          <p class="text-[11px] text-slate-400">La IA construirá calles, actividades, compuertas y formularios automáticamente.</p>
+        </div>
+        <button (click)="showPdfImportModal = false" [disabled]="isGeneratingPdfWorkflow" class="text-slate-400 hover:text-white disabled:opacity-40 cursor-pointer">
+          <span class="material-symbols-outlined text-lg">close</span>
+        </button>
+      </div>
+      <div>
+        <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Nombre del Proceso (Opcional)</label>
+        <input [(ngModel)]="pdfNombreProceso" [disabled]="isGeneratingPdfWorkflow" placeholder="Ej. Solicitud de Licencia Ambiental" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none disabled:opacity-60">
+      </div>
+      <div>
+        <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Archivo PDF / TXT del Reglamento</label>
+        <input type="file" accept=".pdf,.txt" [disabled]="isGeneratingPdfWorkflow" (change)="onPdfNormativoSelected($event)" class="w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-cyan-600 file:text-white file:font-bold disabled:opacity-60">
+      </div>
+      <div>
+        <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">O pega el texto normativo aquí</label>
+        <textarea [(ngModel)]="pdfNormativoTexto" [disabled]="isGeneratingPdfWorkflow" rows="4" placeholder="Artículo 1: El cliente solicita... Si monto > 5000 pasa a Gerencia..." class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none resize-none disabled:opacity-60"></textarea>
+      </div>
+
+      @if (pdfErrorMsg) {
+        <div class="p-3.5 rounded-2xl border border-red-500/40 bg-red-500/10 flex items-start gap-2.5">
+          <span class="material-symbols-outlined text-base text-red-400 shrink-0 mt-0.5">error</span>
+          <div class="flex-1 min-w-0">
+            <p class="text-[11px] font-bold text-red-300 uppercase tracking-wide mb-0.5">Documento no válido para generar flujo</p>
+            <p class="text-xs text-red-200 leading-relaxed">{{ pdfErrorMsg }}</p>
+          </div>
+          <button (click)="pdfErrorMsg = ''" class="text-red-400 hover:text-red-200 shrink-0 cursor-pointer">
+            <span class="material-symbols-outlined text-sm">close</span>
+          </button>
+        </div>
+      }
+
+      @if (isGeneratingPdfWorkflow) {
+        <div class="p-4 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold text-cyan-300 flex items-center gap-2">
+              <span class="material-symbols-outlined text-base animate-spin">progress_activity</span>
+              Paso {{ pdfGenStep }}/4 · {{ pdfGenStatusText }}
+            </span>
+            <span class="font-mono font-black text-cyan-300">{{ pdfGenProgress }}%</span>
+          </div>
+          <div class="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-cyan-500 to-indigo-500 transition-all duration-500 rounded-full"
+                 [style.width.%]="pdfGenProgress"></div>
+          </div>
+          <p class="text-[10px] text-slate-400">Esto suele demorar unos segundos mientras la IA modela los nodos y reglas.</p>
+        </div>
+      }
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button (click)="showPdfImportModal = false" [disabled]="isGeneratingPdfWorkflow" class="px-4 py-2 rounded-xl bg-slate-800 text-xs text-slate-300 disabled:opacity-40 cursor-pointer">Cancelar</button>
+        <button (click)="generarFlujoDesdePdf()" [disabled]="isGeneratingPdfWorkflow" class="px-5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-black text-white disabled:opacity-60 inline-flex items-center gap-2 cursor-pointer">
+          @if (isGeneratingPdfWorkflow) {
+            <span class="material-symbols-outlined text-sm animate-spin">progress_activity</span>
+            <span>Procesando ({{ pdfGenProgress }}%)...</span>
+          } @else {
+            <span>Generar Flujo BPM</span>
+          }
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GEMELO DIGITAL WHAT-IF -->
+  <div *ngIf="showWhatIfModal" class="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
+    <div class="w-full max-w-2xl rounded-3xl border border-emerald-500/30 bg-slate-900 p-6 shadow-2xl space-y-5">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-black text-white flex items-center gap-2">
+            <span class="material-symbols-outlined text-lg text-emerald-400">balance</span>
+            Gemelo Digital — Simulador What-If
+          </h3>
+          <p class="text-[11px] text-slate-400">Comparativa probabilística con tiempos empíricos reales y costos laborales (Bs. / USD)</p>
+        </div>
+        <button (click)="showWhatIfModal = false" class="text-slate-400 hover:text-white">✕</button>
+      </div>
+      <div class="flex items-center gap-3">
+        <label class="text-xs text-slate-400 shrink-0">Comparar contra Baseline:</label>
+        <select [(ngModel)]="whatIfBaselineId" class="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200">
+          <option *ngFor="let p of filteredPoliticas" [value]="p.id">{{ p.nombre }} (v{{ p.version }})</option>
+        </select>
+        <button (click)="ejecutarWhatIf()" [disabled]="isRunningWhatIf" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white">
+          {{ isRunningWhatIf ? 'Simulando...' : 'Recalcular' }}
+        </button>
+      </div>
+      <div *ngIf="whatIfResult" class="space-y-4">
+        <div class="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 font-semibold">
+          {{ whatIfResult.resumenEjecutivo }}
+        </div>
+        <div class="grid grid-cols-3 gap-4 text-center">
+          <div class="p-4 rounded-2xl bg-slate-950 border border-slate-800">
+            <span class="text-[10px] uppercase text-slate-500 font-bold block">Tiempo Ciclo</span>
+            <p class="text-sm font-black text-white mt-1">{{ whatIfResult.baselineTimeMinutes }}m → {{ whatIfResult.proposedTimeMinutes }}m</p>
+            <span class="text-xs font-bold text-emerald-400">{{ whatIfResult.timeReductionPercent }}% mejora</span>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-950 border border-slate-800">
+            <span class="text-[10px] uppercase text-slate-500 font-bold block">Costo Laboral (Bs.)</span>
+            <p class="text-sm font-black text-white mt-1">Bs. {{ whatIfResult.baselineCostBob }} → {{ whatIfResult.proposedCostBob }}</p>
+            <span class="text-xs font-bold text-emerald-400">Ahorro: Bs. {{ whatIfResult.savingsBobPerCase }}</span>
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-950 border border-slate-800">
+            <span class="text-[10px] uppercase text-slate-500 font-bold block">Costo (USD)</span>
+            <p class="text-sm font-black text-white mt-1">\${{ whatIfResult.baselineCostUsd }} → \${{ whatIfResult.proposedCostUsd }}</p>
+            <span class="text-xs font-bold text-sky-400">Ahorro: \${{ whatIfResult.savingsUsdPerCase }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>

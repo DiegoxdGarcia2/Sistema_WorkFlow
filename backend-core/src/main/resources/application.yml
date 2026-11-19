@@ -4,6 +4,21 @@ server:
 spring:
   application:
     name: bpm-inteligente-core
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
   servlet:
     multipart:
       max-file-size: 100MB
@@ -60,8 +75,8 @@ redis:
 # ═══ AWS S3 Configuration ═══
 aws:
   s3:
-    bucket: ${AWS_S3_BUCKET:bucket-bpm}
-    region: ${AWS_REGION:us-east-1}
+    bucket: ${AWS_S3_BUCKET:bucket-bpm-docs-diego}
+    region: ${AWS_REGION:us-east-2}
   credentials:
     access-key: ${AWS_ACCESS_KEY_ID:}
     secret-key: ${AWS_SECRET_ACCESS_KEY:}
@@ -71,7 +86,15 @@ onlyoffice:
   enabled: ${ONLYOFFICE_ENABLED:true}
   server-url: ${ONLYOFFICE_SERVER_URL:http://localhost:8081}
   internal-server-url: ${ONLYOFFICE_INTERNAL_SERVER_URL:http://localhost:8081}
-  jwt-secret: ${ONLYOFFICE_JWT_SECRET:bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}
+  jwt-secret: ${ONLYOFFICE_JWT_SECRET:onlyoffice_dev_secret_local}
   backend-internal-url: ${ONLYOFFICE_INTERNAL_BACKEND_URL:http://host.docker.internal:8080}
+
+# ═══ Stripe SaaS Billing Configuration ═══
+stripe:
+  secret-key: ${STRIPE_SECRET_KEY:}
+  publishable-key: ${STRIPE_PUBLISHABLE_KEY:}
+  webhook-secret: ${STRIPE_WEBHOOK_SECRET:}
+  frontend-url: ${STRIPE_FRONTEND_URL:http://localhost:4200}
+
 
 

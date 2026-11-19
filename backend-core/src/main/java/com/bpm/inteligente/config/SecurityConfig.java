@@ -49,6 +49,9 @@ public class SecurityConfig {
                 .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                 .requestMatchers("/api/auth/**").permitAll()
                 .requestMatchers("/api/tenants").permitAll() // Público para login y dashboards
+                .requestMatchers("/api/subscriptions/webhook", "/api/subscriptions/plans").permitAll() // Stripe Webhook y catálogo público
+                .requestMatchers("/api/tramites/verify-document/**").permitAll() // Verificación pública QR/SHA-256
+                .requestMatchers("/api/tramites/tracking/**", "/api/tramites/*/tracking").permitAll() // Portal público de tracking
                 .requestMatchers("/api/archivos/download/**").permitAll() // URLs públicas y ofuscadas por UUID
                 .requestMatchers("/api/archivos/test-s3").permitAll() // Diagnóstico S3
                 .requestMatchers("/api/onlyoffice/download/**", "/api/onlyoffice/callback").permitAll() // Validado por JWT propio de ONLYOFFICE

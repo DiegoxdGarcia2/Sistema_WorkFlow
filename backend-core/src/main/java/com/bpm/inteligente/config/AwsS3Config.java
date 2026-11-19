@@ -20,7 +20,7 @@ public class AwsS3Config {
     @Value("${aws.credentials.secret-key:}")
     private String secretKey;
 
-    @Value("${aws.s3.region:us-east-1}")
+    @Value("${aws.s3.region:us-east-2}")
     private String region;
 
     @Bean
@@ -30,14 +30,14 @@ public class AwsS3Config {
                 ? "mockAccessKey" : accessKey;
         String awsSecretKey = (secretKey == null || secretKey.trim().isEmpty() || secretKey.equals("mock_secret_key")) 
                 ? "mockSecretKey" : secretKey;
-        String awsRegion = (region == null || region.trim().isEmpty()) ? "us-east-1" : region;
+        String awsRegion = (region == null || region.trim().isEmpty()) ? "us-east-2" : region;
 
         return S3Client.builder()
                 .region(Region.of(awsRegion))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(awsAccessKey, awsSecretKey)))
                 .overrideConfiguration(ClientOverrideConfiguration.builder()
-                        .retryPolicy(RetryPolicy.builder().numRetries(0).build())
+                        .retryPolicy(RetryPolicy.builder().numRetries(2).build())
                         .build())
                 .build();
     }
@@ -48,7 +48,7 @@ public class AwsS3Config {
                 ? "mockAccessKey" : accessKey;
         String awsSecretKey = (secretKey == null || secretKey.trim().isEmpty() || secretKey.equals("mock_secret_key")) 
                 ? "mockSecretKey" : secretKey;
-        String awsRegion = (region == null || region.trim().isEmpty()) ? "us-east-1" : region;
+        String awsRegion = (region == null || region.trim().isEmpty()) ? "us-east-2" : region;
 
         return software.amazon.awssdk.services.s3.presigner.S3Presigner.builder()
                 .region(Region.of(awsRegion))

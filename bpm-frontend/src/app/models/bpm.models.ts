@@ -2,7 +2,7 @@
 
 // ── Enums ──
 
-export type TipoActividad = 'TAREA' | 'INICIO' | 'FIN' | 'FORK' | 'JOIN' | 'DECISION' | 'MERGE';
+export type TipoActividad = 'TAREA' | 'INICIO' | 'FIN' | 'FORK' | 'JOIN' | 'DECISION' | 'MERGE' | 'WEBHOOK' | 'AGENTE_IA';
 export type TipoRuta = 'SECUENCIAL' | 'CONDICIONAL' | 'PARALELA';
 export type EstadoTramite = 'INICIADO' | 'EN_PROGRESO' | 'COMPLETADO' | 'CANCELADO';
 export type EstadoRegistro = 'PENDIENTE' | 'EN_PROGRESO' | 'HECHO' | 'BLOQUEADO';
@@ -44,6 +44,11 @@ export interface Actividad {
   posY?: number;
 
   plantillaId?: string; // ID de la plantilla de formulario vinculada
+  slaMinutos?: number;
+  requiereFirmaElectronica?: boolean;
+  webhookUrl?: string;
+  webhookMetodo?: string;
+  agenteIaInstruccion?: string;
   documentosRequeridos?: string[];
 }
 
@@ -108,6 +113,7 @@ export interface ProyectoDTO {
 
 export interface TramiteDTO {
   id: string;
+  codigoSeguimiento?: string;
   politicaId: string;
   politicaNombre: string;
   tenantId: string;
@@ -139,6 +145,12 @@ export interface RegistroActividadDTO {
   completadoEn: string | null;
   clienteNombre?: string;
   politicaId?: string;
+  requiereFirmaElectronica?: boolean;
+  firmaElectronicaDataUrl?: string;
+  firmanteNombre?: string;
+  firmadoEn?: string;
+  hashFirma?: string;
+  razonamientoAgenteIa?: string;
   documentosRequeridos?: string[];
 }
 
@@ -173,6 +185,8 @@ export interface CompletarTareaRequest {
   datosFormulario: Record<string, any>;
   archivos?: any[];
   notas: string;
+  firmaElectronicaDataUrl?: string;
+  firmanteNombre?: string;
 }
 
 // ── Tracking (Portal del Cliente) ──

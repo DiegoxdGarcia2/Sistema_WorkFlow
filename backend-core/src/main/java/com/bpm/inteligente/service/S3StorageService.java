@@ -7,7 +7,14 @@ import org.springframework.stereotype.Service;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedGetObjectRequest;
@@ -16,6 +23,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.List;
 
 @Slf4j
 @Service
@@ -25,8 +34,11 @@ public class S3StorageService {
     private final S3Client s3Client;
     private final S3Presigner s3Presigner;
 
-    @Value("${aws.s3.bucket:bucket-bpm}")
+    @Value("${aws.s3.bucket:bucket-bpm-docs-diego}")
     private String bucketName;
+
+    @Value("${aws.s3.region:us-east-2}")
+    private String region;
 
     @Value("${aws.credentials.access-key:}")
     private String accessKey;
@@ -115,7 +127,7 @@ public class S3StorageService {
             }
         }
         try {
-            software.amazon.awssdk.services.s3.model.GetObjectRequest getObjectRequest = software.amazon.awssdk.services.s3.model.GetObjectRequest.builder()
+            GetObjectRequest getObjectRequest = GetObjectRequest.builder()
                     .bucket(bucketName)
                     .key(key)
                     .build();
@@ -123,6 +135,102 @@ public class S3StorageService {
         } catch (Exception e) {
             log.error("Error al descargar archivo de S3: {}", e.getMessage(), e);
             throw new RuntimeException("Error al descargar archivo de S3: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Verifica si un objeto existe físicamente en el bucket de S3 (o disco local en modo mock).
+     */
+    public boolean objectExists(String key) {
+        if (key == null || key.isBlank()) {
+            return false;
+        }
+        if (isMockMode()) {
+            return Files.exists(Paths.get("uploads", key));
+        }
+        try {
+            s3Client.headObject(HeadObjectRequest.builder()
+                    .bucket(bucketName)
+                    .key(key)
+                    .build());
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return false;
+            }
+            if (e.statusCode() == 403) {
+                // Algunos roles IAM permiten GetObject pero restringen HeadObject
+                try {
+                    s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                            .bucket(bucketName)
+                            .key(key)
+                            .range("bytes=0-0")
+                            .build());
+                    return true;
+                } catch (Exception inner) {
+                    return false;
+                }
+            }
+            log.warn("Error verificando existencia en S3 para key {}: {}", key, e.getMessage());
+            return false;
+        } catch (Exception e) {
+            log.warn("Error verificando existencia en S3 para key {}: {}", key, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Lista claves almacenadas en el bucket S3 bajo un prefijo dado.
+     */
+    public List<String> listObjects(String prefix, int maxKeys) {
+        if (isMockMode()) {
+            return Collections.emptyList();
+        }
+        try {
+            ListObjectsV2Request.Builder req = ListObjectsV2Request.builder()
+                    .bucket(bucketName)
+                    .maxKeys(Math.max(1, maxKeys));
+            if (prefix != null && !prefix.isBlank()) {
+                req.prefix(prefix);
+            }
+            ListObjectsV2Response res = s3Client.listObjectsV2(req.build());
+            return res.contents().stream().map(S3Object::key).toList();
+        } catch (Exception e) {
+            log.warn("No se pudo listar objetos S3 (prefix={}): {}", prefix, e.getMessage());
+            return Collections.emptyList();
+        }
+    }
+
+    /**
+     * Lista paginada de todas las claves almacenadas en el bucket S3 bajo un prefijo dado.
+     */
+    public List<String> listAllObjects(String prefix) {
+        if (isMockMode()) {
+            return Collections.emptyList();
+        }
+        try {
+            List<String> keys = new java.util.ArrayList<>();
+            String continuationToken = null;
+            do {
+                ListObjectsV2Request.Builder req = ListObjectsV2Request.builder()
+                        .bucket(bucketName)
+                        .maxKeys(1000);
+                if (prefix != null && !prefix.isBlank()) {
+                    req.prefix(prefix);
+                }
+                if (continuationToken != null) {
+                    req.continuationToken(continuationToken);
+                }
+                ListObjectsV2Response res = s3Client.listObjectsV2(req.build());
+                res.contents().forEach(obj -> keys.add(obj.key()));
+                continuationToken = res.isTruncated() ? res.nextContinuationToken() : null;
+            } while (continuationToken != null);
+            return keys;
+        } catch (Exception e) {
+            log.warn("No se pudo listar todos los objetos S3 (prefix={}): {}", prefix, e.getMessage());
+            return Collections.emptyList();
         }
     }
 
@@ -159,6 +267,14 @@ public class S3StorageService {
             log.error("Error al eliminar archivo de S3: {}", e.getMessage(), e);
             throw new RuntimeException("Error al eliminar el archivo en la nube: " + e.getMessage(), e);
         }
+    }
+
+    public String getBucketName() {
+        return bucketName;
+    }
+
+    public String getRegion() {
+        return region;
     }
 
     public boolean isMockMode() {

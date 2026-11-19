@@ -131,6 +131,12 @@ public class MegaDatabaseSeeder {
                                 .industria("Servicios Públicos")
                                 .sitioWeb("https://www.cre.com.bo").telefonoInstitucional("+591 3 3366666")
                                 .emailContacto("contacto@cre.com.bo").lema("Iluminando el desarrollo regional.")
+                                .planSuscripcion(com.bpm.inteligente.domain.enums.PlanSuscripcion.ENTERPRISE)
+                                .estadoSuscripcion(com.bpm.inteligente.domain.enums.EstadoSuscripcion.ACTIVE)
+                                .monedaPreferida("BOB")
+                                .intervaloFacturacion("YEAR")
+                                .limiteUsuarios(-1).limitePoliticasActivas(-1).limiteTramitesMes(-1)
+                                .limiteStorageBytes(250L * 1024L * 1024L * 1024L)
                                 .build());
 
                 Cargo cGerente = cargoRepo.save(Cargo.builder().tenantId(cre.getId()).nombre("Gerente General")
@@ -403,6 +409,12 @@ public class MegaDatabaseSeeder {
                                 .industria("Telecomunicaciones")
                                 .sitioWeb("https://www.sinergia.com.bo").telefonoInstitucional("+591 3 3889900")
                                 .emailContacto("soporte@sinergia.com.bo").lema("Conectando tu empresa al futuro.")
+                                .planSuscripcion(com.bpm.inteligente.domain.enums.PlanSuscripcion.PRO)
+                                .estadoSuscripcion(com.bpm.inteligente.domain.enums.EstadoSuscripcion.ACTIVE)
+                                .monedaPreferida("USD")
+                                .intervaloFacturacion("MONTH")
+                                .limiteUsuarios(50).limitePoliticasActivas(25).limiteTramitesMes(2500)
+                                .limiteStorageBytes(25L * 1024L * 1024L * 1024L)
                                 .build());
 
                 Cargo csGeneral = cargoRepo.save(Cargo.builder().tenantId(sinergia.getId()).nombre("Director General")

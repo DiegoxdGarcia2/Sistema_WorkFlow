@@ -40,6 +40,9 @@ public class AuthController {
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
+    private final com.bpm.inteligente.service.EmailNotificationService emailService;
+    private final com.bpm.inteligente.repository.TramiteRepository tramiteRepo;
+    private final com.bpm.inteligente.repository.RegistroActividadRepository registroRepo;
 
     /**
      * Registro de cliente. Vincula un Cliente existente con un nuevo Usuario.
@@ -78,6 +81,11 @@ public class AuthController {
         auditService.registrar(cliente.getTenantId(), user.getId(), user.getNombre(),
                 "REGISTRO_CLIENTE", "Usuario", user.getId(),
                 "Cliente registrado exitosamente");
+
+        String tenantNombre = tenantRepo.findById(cliente.getTenantId())
+                .map(t -> t.getNombre())
+                .orElse("SmartFlow BPM");
+        emailService.enviarBienvenidaCliente(user, tenantNombre, request.getCi());
 
         return UsuarioDTO.builder()
                 .id(user.getId())
@@ -155,10 +163,16 @@ public class AuthController {
             throw new BusinessRuleException("El email '" + request.getEmail() + "' ya está registrado.");
         }
 
-        Tenant tenant = tenantRepo.save(Tenant.builder()
+        Tenant nuevaEmpresa = Tenant.builder()
                 .id(UUID.randomUUID().toString())
                 .nombre(request.getNombreEmpresa())
-                .build());
+                .emailContacto(request.getEmail())
+                .monedaPreferida("BOB".equalsIgnoreCase(request.getMonedaPreferida()) ? "BOB" : "USD")
+                .planSuscripcion(com.bpm.inteligente.domain.enums.PlanSuscripcion.STARTER)
+                .estadoSuscripcion(com.bpm.inteligente.domain.enums.EstadoSuscripcion.TRIALING)
+                .build();
+        nuevaEmpresa.aplicarLimitesDePlan(com.bpm.inteligente.domain.enums.PlanSuscripcion.STARTER);
+        Tenant tenant = tenantRepo.save(nuevaEmpresa);
 
         Usuario admin = usuarioRepo.save(Usuario.builder()
                 .id(UUID.randomUUID().toString())
@@ -179,6 +193,8 @@ public class AuthController {
                 "REGISTRO_EMPRESA", "Tenant", tenant.getId(),
                 "Registró empresa '" + tenant.getNombre() + "'");
 
+        emailService.enviarBienvenidaEmpresa(tenant, admin, request.getPlanInicial());
+
         return UsuarioDTO.builder()
                 .id(admin.getId())
                 .tenantId(tenant.getId())
@@ -189,5 +205,98 @@ public class AuthController {
                 .activo(true)
                 .token(token)
                 .build();
+    }
+
+    /**
+     * Recibe solicitudes comerciales o de soporte desde el Landing Page (/inicio),
+     * registra un trámite público rastreable en /tracking/{codigo} y envía confirmación HTML por Gmail SMTP.
+     */
+    @PostMapping("/contacto-landing")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> contactoLanding(@RequestBody Map<String, String> payload) {
+        String nombre = payload.getOrDefault("nombre", "").trim();
+        String empresa = payload.getOrDefault("empresa", "").trim();
+        String email = payload.getOrDefault("email", "").trim();
+        String planInteres = payload.getOrDefault("planInteres", "Consulta General").trim();
+        String mensaje = payload.getOrDefault("mensaje", "").trim();
+
+        if (nombre.isEmpty() || email.isEmpty() || mensaje.isEmpty()) {
+            throw new BusinessRuleException("Nombre completo, correo corporativo y mensaje son obligatorios.");
+        }
+
+        String codigo = "SF-CRM-2026-" + (1000 + new java.util.Random().nextInt(9000));
+        while (tramiteRepo.existsById(codigo) || tramiteRepo.existsByCodigoSeguimiento(codigo)) {
+            codigo = "SF-CRM-2026-" + (1000 + new java.util.Random().nextInt(9000));
+        }
+
+        java.time.Instant now = java.time.Instant.now();
+        String clienteLabel = empresa.isEmpty() ? nombre : nombre + " (" + empresa + ")";
+
+        com.bpm.inteligente.domain.Tramite tramiteCrm = com.bpm.inteligente.domain.Tramite.builder()
+                .id(codigo)
+                .codigoSeguimiento(codigo)
+                .politicaId("SMARTFLOW-CRM:" + planInteres)
+                .tenantId("smartflow-public")
+                .clienteNombre(clienteLabel)
+                .documentoCliente(email)
+                .estado(com.bpm.inteligente.domain.enums.EstadoTramite.EN_PROGRESO)
+                .iniciadoEn(now)
+                .build();
+        tramiteRepo.save(tramiteCrm);
+
+        java.util.List<com.bpm.inteligente.domain.RegistroActividad> pasos = java.util.List.of(
+                com.bpm.inteligente.domain.RegistroActividad.builder()
+                        .id(UUID.randomUUID().toString())
+                        .tramiteId(codigo)
+                        .tenantId("smartflow-public")
+                        .actividadId("crm-step-1")
+                        .actividadNombre("Recepción de Solicitud Web y Confirmación por Correo")
+                        .departamentoId("Portal Oficial SmartFlow CRM")
+                        .estado(com.bpm.inteligente.domain.enums.EstadoRegistro.HECHO)
+                        .ejecutadoPor("Motor Automatizado SmartFlow")
+                        .notas("Solicitud registrada para " + nombre + " (" + email + "). Mensaje: \"" + mensaje + "\"")
+                        .asignadoEn(now.minusSeconds(5))
+                        .completadoEn(now)
+                        .build(),
+                com.bpm.inteligente.domain.RegistroActividad.builder()
+                        .id(UUID.randomUUID().toString())
+                        .tramiteId(codigo)
+                        .tenantId("smartflow-public")
+                        .actividadId("crm-step-2")
+                        .actividadNombre("Evaluación Técnica y Asignación de Especialista (SLA <= 8 h)")
+                        .departamentoId("Ingeniería Preventa & Mesa de Ayuda N2")
+                        .estado(com.bpm.inteligente.domain.enums.EstadoRegistro.EN_PROGRESO)
+                        .ejecutadoPor("Equipo SmartFlow Technologies S.R.L.")
+                        .notas("En atención prioritaria bajo " + planInteres)
+                        .asignadoEn(now)
+                        .build(),
+                com.bpm.inteligente.domain.RegistroActividad.builder()
+                        .id(UUID.randomUUID().toString())
+                        .tramiteId(codigo)
+                        .tenantId("smartflow-public")
+                        .actividadId("crm-step-3")
+                        .actividadNombre("Contacto Directo, Demostración Guiada y Resolución")
+                        .departamentoId("Consultoría SaaS B2B")
+                        .estado(com.bpm.inteligente.domain.enums.EstadoRegistro.PENDIENTE)
+                        .notas("Programado dentro de la ventana SLA comprometida.")
+                        .asignadoEn(now.plusSeconds(1))
+                        .build()
+        );
+        registroRepo.saveAll(pasos);
+
+        boolean emailEnviado = emailService.enviarConfirmacionContactoLanding(
+                codigo, nombre, empresa, email, planInteres, mensaje
+        );
+
+        auditService.registrar("smartflow-public", email, nombre,
+                "CONTACTO_LANDING", "Tramite", codigo,
+                "Ticket CRM '" + codigo + "' registrado desde Landing Page (SMTP: " + emailEnviado + ")");
+
+        return Map.of(
+                "codigoSeguimiento", codigo,
+                "emailEnviado", emailEnviado,
+                "emailDestino", email,
+                "trackingUrl", "/tracking/" + codigo
+        );
     }
 }

@@ -27,6 +27,8 @@ export class DesignerCanvasComponent implements OnInit, OnDestroy {
   activeSimNodes = input<string[]>([]);
   isSimulating = input<boolean>(false);
   mlFindingsMap = input<Record<string, AnalysisResult['findings'][0]>>({});
+  showHeatmap = input<boolean>(false);
+  heatmapMap = input<Record<string, any>>({});
   
   connMode = model<{ active: boolean; tipo: TipoRuta; sourceId: string | null }>({
     active: false,
@@ -664,7 +666,7 @@ export class DesignerCanvasComponent implements OnInit, OnDestroy {
       } else if (anchor1 === 'left' && anchor2 === 'right' && dx1 > dx2) {
          path = `M ${dx1} ${dy1} C ${midX} ${dy1}, ${midX} ${dy2}, ${dx2} ${dy2}`;
       } else {
-        const offset = Math.min(Math.abs(dx1 - dx2), Math.abs(dy1 - dy2), 50);
+        const offset = anchor1 === anchor2 ? 48 : Math.min(Math.abs(dx1 - dx2), Math.abs(dy1 - dy2), 50);
         path = `M ${dx1} ${dy1} C ${anchor1==='right'?dx1+offset:anchor1==='left'?dx1-offset:dx1} ${anchor1==='bottom'?dy1+offset:anchor1==='top'?dy1-offset:dy1},
                                  ${anchor2==='right'?dx2+offset:anchor2==='left'?dx2-offset:dx2} ${anchor2==='bottom'?dy2+offset:anchor2==='top'?dy2-offset:dy2},
                                  ${dx2} ${dy2}`;
@@ -699,6 +701,19 @@ export class DesignerCanvasComponent implements OnInit, OnDestroy {
     const tLaneIdx = this.nodeToLaneMap.get(targetId);
     const sameLane = sLaneIdx != null && tLaneIdx != null && sLaneIdx === tLaneIdx;
     const horizontalBias = sameLane ? 0.6 : 2.5; 
+
+    if (sameLane && sLaneIdx != null) {
+      const minY = Math.min(sPos.y, tPos.y);
+      const maxY = Math.max(sPos.y, tPos.y);
+      const hasIntermediateNode = (this.sel()?.calles[sLaneIdx]?.actividades || []).some(a => {
+        if (a.id === sourceId || a.id === targetId) return false;
+        const aPos = this.getNodoPos(a.id);
+        return aPos.y > minY && aPos.y < maxY;
+      });
+      if (hasIntermediateNode) {
+        return 'right';
+      }
+    }
     
     if (!sameLane && Math.abs(dy) < 300) {
        if (isDest) return dx > 0 ? 'left' : 'right';
@@ -756,7 +771,7 @@ export class DesignerCanvasComponent implements OnInit, OnDestroy {
 
   // ── Helper Visuals ──
   getAccent(t: string): string { 
-    return ({ INICIO: '#10b981', FIN: '#ef4444', TAREA: '#6366f1', DECISION: '#f59e0b', FORK: '#a855f7', JOIN: '#a855f7' } as any)[t] || '#64748b'; 
+    return ({ INICIO: '#10b981', FIN: '#ef4444', TAREA: '#6366f1', DECISION: '#f59e0b', FORK: '#a855f7', JOIN: '#a855f7', WEBHOOK: '#0ea5e9', AGENTE_IA: '#06b6d4' } as any)[t] || '#64748b'; 
   }
   
   getAccentBg(t: string): string { 
@@ -764,7 +779,11 @@ export class DesignerCanvasComponent implements OnInit, OnDestroy {
   }
   
   getCategory(t: string): string { 
-    return ({ INICIO: 'TRIGGER', FIN: 'END', TAREA: 'ACTION', DECISION: 'LOGIC', FORK: 'PARALLEL', JOIN: 'SYNC' } as any)[t] || 'NODE'; 
+    return ({ INICIO: 'TRIGGER', FIN: 'END', TAREA: 'ACTION', DECISION: 'LOGIC', FORK: 'PARALLEL', JOIN: 'SYNC', WEBHOOK: 'REST API', AGENTE_IA: 'AI AGENT' } as any)[t] || 'NODE'; 
+  }
+
+  getHeatmapForNode(nodeId: string) {
+    return this.showHeatmap() ? (this.heatmapMap()[nodeId] || null) : null;
   }
 
   getFindingForNode(nodeId: string) {

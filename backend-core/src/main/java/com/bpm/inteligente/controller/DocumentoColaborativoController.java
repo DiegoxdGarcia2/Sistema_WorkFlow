@@ -7,6 +7,8 @@ import com.bpm.inteligente.domain.Tramite;
 import com.bpm.inteligente.domain.Usuario;
 import com.bpm.inteligente.exception.ResourceNotFoundException;
 import com.bpm.inteligente.repository.*;
+import com.bpm.inteligente.service.S3KeyBuilderService;
+import com.bpm.inteligente.service.S3StorageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -14,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Optional;
 
@@ -29,6 +32,8 @@ public class DocumentoColaborativoController {
         private final DocumentoVersionadoRepository documentoRepository;
         private final TramiteRepository tramiteRepository;
         private final PoliticaNegocioRepository politicaRepository;
+        private final S3StorageService s3StorageService;
+        private final S3KeyBuilderService s3KeyBuilder;
 
         @GetMapping("/{documentoId}")
         @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
@@ -136,6 +141,18 @@ public class DocumentoColaborativoController {
                 doc.setActualizadoEn(Instant.now());
 
                 DocumentoColaborativo saved = repository.save(doc);
+
+                if (saved.getContenido() != null) {
+                        String safeTitle = (saved.getTitulo() != null ? saved.getTitulo() : "nota")
+                                        .replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
+                        String tenantRef = usuario.getTenantId() != null ? usuario.getTenantId() : "general";
+                        String noteKey = s3KeyBuilder.buildGeneralKey(tenantRef, "notas_colaborativas",
+                                        saved.getId() + "_" + safeTitle + ".md");
+                        s3StorageService.uploadFile(noteKey,
+                                        saved.getContenido().getBytes(StandardCharsets.UTF_8),
+                                        "text/markdown; charset=UTF-8");
+                }
+
                 return ResponseEntity.ok(saved);
         }
 }

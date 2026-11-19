@@ -63,7 +63,7 @@ public class OnlyOfficeService {
     @Value("${onlyoffice.internal-server-url:http://localhost:8081}")
     private String internalServerUrl;
 
-    @Value("${onlyoffice.jwt-secret:bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}")
+    @Value("${onlyoffice.jwt-secret:onlyoffice_dev_secret_local}")
     private String jwtSecret;
 
     @Value("${onlyoffice.backend-internal-url:http://host.docker.internal:8080}")
@@ -198,9 +198,10 @@ public class OnlyOfficeService {
         DocumentoVersionado doc = documentoRepo.findById(documentoId)
                 .orElseThrow(() -> new ResourceNotFoundException("DocumentoVersionado", "id", documentoId));
 
+        String mime = FileMediaUtils.resolveContentType(doc.getNombreOriginal(), doc.getTipoMime());
         DocumentoVersionado.Revision revision = resolveLatestRevision(doc);
         byte[] bytes = null;
-        if (revision != null && revision.getS3Key() != null) {
+        if (revision != null && revision.getS3Key() != null && s3StorageService.objectExists(revision.getS3Key())) {
             try {
                 bytes = s3StorageService.downloadFile(revision.getS3Key());
             } catch (Exception ignored) {
@@ -208,7 +209,7 @@ public class OnlyOfficeService {
             }
         }
         if (bytes == null) {
-            // Respaldo para documentos de semilla cuyo binario aún no fue generado físicamente
+            // Materializar en S3 documentos semilla cuyo binario aún no existía físicamente en el bucket
             String ext = FileMediaUtils.getExtension(doc.getNombreOriginal());
             if ("docx".equals(ext) || "doc".equals(ext)) {
                 bytes = createBlankWordBytes(doc.getNombreOriginal());
@@ -217,13 +218,42 @@ public class OnlyOfficeService {
             } else if ("pptx".equals(ext) || "ppt".equals(ext)) {
                 bytes = createBlankPowerPointBytes(doc.getNombreOriginal());
             }
+
+            if (bytes != null && bytes.length > 0) {
+                String targetKey = (revision != null && revision.getS3Key() != null && !revision.getS3Key().isBlank())
+                        ? revision.getS3Key()
+                        : s3KeyBuilder.buildGeneralKey(doc.getTenantId(), "onlyoffice", "v1_" + doc.getNombreOriginal());
+                s3StorageService.uploadFile(targetKey, bytes, mime);
+                String sha256 = FileMediaUtils.sha256Hex(bytes);
+                if (revision != null) {
+                    revision.setS3Key(targetKey);
+                    revision.setS3Url(s3StorageService.generatePresignedUrl(targetKey));
+                    revision.setSha256Hash(sha256);
+                } else {
+                    doc.setHistorial(new ArrayList<>(List.of(DocumentoVersionado.Revision.builder()
+                            .version(1)
+                            .s3Key(targetKey)
+                            .s3Url(s3StorageService.generatePresignedUrl(targetKey))
+                            .accion(AccionDocumento.CREACION)
+                            .usuarioId("sistema")
+                            .usuarioNombre("Sistema SmartFlow")
+                            .timestamp(Instant.now())
+                            .sha256Hash(sha256)
+                            .build())));
+                    doc.setVersionActual(1);
+                }
+                doc.setTipoMime(mime);
+                doc.setTamanoBytes((long) bytes.length);
+                doc.setActualizadoEn(Instant.now());
+                documentoRepo.save(doc);
+                log.info("Materializado y subido a S3 documento Office {} en key: {}", doc.getId(), targetKey);
+            }
         }
 
         if (bytes == null || bytes.length == 0) {
             throw new ResourceNotFoundException("Archivo físico", "documentoId", documentoId);
         }
 
-        String mime = FileMediaUtils.resolveContentType(doc.getNombreOriginal(), doc.getTipoMime());
         return new DocumentPayload(doc.getNombreOriginal(), mime, bytes);
     }
 

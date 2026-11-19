@@ -7,5 +7,7 @@ public enum TipoActividad {
     FORK,
     JOIN,
     DECISION,
-    MERGE
+    MERGE,
+    WEBHOOK,
+    AGENTE_IA
 }

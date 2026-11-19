@@ -26,6 +26,11 @@ public class AuditLog {
     private String entidadId;
     private String detalle;
 
+    /** Campos criptográficos de cadena inmutable Hash-Chain (SHA-256) */
+    private Long sequenceNumber;
+    private String prevHash;
+    private String currentHash;
+
     @Builder.Default
     private Instant timestamp = Instant.now();
 }

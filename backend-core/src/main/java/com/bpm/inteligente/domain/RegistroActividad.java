@@ -79,4 +79,15 @@ public class RegistroActividad {
     private Instant asignadoEn = Instant.now();
 
     private Instant completadoEn;
+
+    // ── Fase 2: Firma Electrónica, Agente IA y Watchdog SLA ──
+    private String firmaElectronicaDataUrl;
+    private String firmanteNombre;
+    private Instant firmadoEn;
+    private String hashFirma;
+    private String razonamientoAgenteIa;
+    @Builder.Default
+    private boolean alertaSla80Emitida = false;
+    @Builder.Default
+    private boolean alertaSla100Emitida = false;
 }

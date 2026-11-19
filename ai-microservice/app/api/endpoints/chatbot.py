@@ -24,12 +24,24 @@ async def chatbot_chat(request: ChatbotRequest):
             rutaNavegacion=None,
         )
 
-    # Construir mensajes para Groq
+    # Construir mensajes para Groq / NVIDIA
     system_content = CHATBOT_SYSTEM_PROMPT
     if request.contextoDinamico:
         system_content += f"\n\n{request.contextoDinamico}"
     if request.contextoSeccion:
         system_content += f"\n\nEl usuario está actualmente en la sección: {request.contextoSeccion}"
+    if request.tenantId:
+        try:
+            from app.api.endpoints.rag import query_precedents, QueryPrecedentsRequest
+            rag_res = await query_precedents(QueryPrecedentsRequest(
+                tenant_id=request.tenantId, consulta=request.mensaje, top_k=2
+            ))
+            citas = rag_res.get("citasNormativas") or []
+            if citas:
+                citas_txt = "\n".join(f"- [{c['titulo']}] {c['extracto'][:240]}" for c in citas)
+                system_content += f"\n\nFragmentos Normativos RAG del Tenant:\n{citas_txt}"
+        except Exception:
+            pass
 
     messages = [{"role": "system", "content": system_content}]
 

@@ -40,4 +40,48 @@ public class AnalysisResultDTO {
         private Map<String, Double> averageNodeTimeMinutes;
         private int blockedInstances;
     }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class WhatIfComparisonResult {
+        private int simulatedInstances;
+        private double baselineTimeMinutes;
+        private double proposedTimeMinutes;
+        private double timeReductionPercent;
+        private double baselineCostBob;
+        private double proposedCostBob;
+        private double savingsBobPerCase;
+        private double savingsUsdPerCase;
+        private double baselineCostUsd;
+        private double proposedCostUsd;
+        private String resumenEjecutivo;
+        private Map<String, Double> baselineNodeMinutes;
+        private Map<String, Double> proposedNodeMinutes;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class HeatmapNodeMetric {
+        private String nodeId;
+        private String nombre;
+        private int waitingCount;
+        private int completedCount;
+        private double avgMinutes;
+        private int heatScore;      // 0..100
+        private String level;       // LOW | MEDIUM | HIGH | CRITICAL
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class HeatmapResult {
+        private String politicaId;
+        private List<HeatmapNodeMetric> nodes;
+        private Map<String, Integer> transitionCounts;
+    }
 }

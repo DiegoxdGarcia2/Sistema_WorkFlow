@@ -374,7 +374,7 @@ export class PropertiesSidebarComponent {
   }
 
   getAccent(t: string): string {
-    return ({ INICIO: '#10b981', FIN: '#ef4444', TAREA: '#6366f1', DECISION: '#f59e0b', FORK: '#a855f7', JOIN: '#a855f7' } as any)[t] || '#64748b';
+    return ({ INICIO: '#10b981', FIN: '#ef4444', TAREA: '#6366f1', DECISION: '#f59e0b', FORK: '#a855f7', JOIN: '#a855f7', WEBHOOK: '#0ea5e9', AGENTE_IA: '#06b6d4' } as any)[t] || '#64748b';
   }
 
   getAccentBg(t: string): string {
@@ -382,7 +382,7 @@ export class PropertiesSidebarComponent {
   }
 
   getCategory(t: string): string {
-    return ({ INICIO: 'TRIGGER', FIN: 'END', TAREA: 'ACTION', DECISION: 'LOGIC', FORK: 'PARALLEL', JOIN: 'SYNC' } as any)[t] || 'NODE';
+    return ({ INICIO: 'TRIGGER', FIN: 'END', TAREA: 'ACTION', DECISION: 'LOGIC', FORK: 'PARALLEL', JOIN: 'SYNC', WEBHOOK: 'REST API', AGENTE_IA: 'AI AGENT' } as any)[t] || 'NODE';
   }
 
   stopSimulation(): void {

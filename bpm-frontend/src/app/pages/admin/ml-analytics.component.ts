@@ -42,7 +42,9 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
       <!-- EMPTY STATE -->
       @else if (!insights()?.metricas?.totalRegistros) {
         <div class="flex-1 flex flex-col items-center justify-center bg-slate-800/20 rounded-[2rem] border border-white/5 p-10 text-center">
-          <div class="w-24 h-24 rounded-full bg-indigo-500/10 flex items-center justify-center text-indigo-400 text-4xl mb-6 ring-4 ring-indigo-500/5">📊</div>
+          <div class="w-24 h-24 rounded-full bg-indigo-500/10 flex items-center justify-center text-indigo-400 mb-6 ring-4 ring-indigo-500/5">
+            <span class="material-symbols-outlined text-4xl">bar_chart</span>
+          </div>
           <h3 class="text-xl font-bold text-white mb-2">Datos Insuficientes</h3>
           <p class="text-slate-400 max-w-md mx-auto mb-8">El motor de Machine Learning requiere más datos históricos de ejecuciones de procesos para poder generar predicciones y cuellos de botella confiables.</p>
           <button (click)="cargarInsights()" class="px-6 py-3 bg-indigo-500 hover:bg-indigo-400 text-white font-bold rounded-xl shadow-lg shadow-indigo-500/20 transition-all hover:-translate-y-1 active:scale-95">Verificar Nuevamente</button>
@@ -55,7 +57,9 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
         <div class="grid grid-cols-4 gap-6">
           <div class="p-6 rounded-[2rem] border border-white/5 bg-slate-900/60 shadow-xl relative overflow-hidden group">
             <div class="flex items-center gap-4 mb-2 relative">
-              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-indigo-500 to-blue-500">📊</div>
+              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-indigo-500 to-blue-500">
+                <span class="material-symbols-outlined text-2xl">bar_chart</span>
+              </div>
               <div>
                 <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest">Total Registros</p>
                 <p class="text-2xl font-black text-white tabular-nums">{{ insights()?.metricas?.totalRegistros }}</p>
@@ -66,7 +70,9 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
           
           <div class="p-6 rounded-[2rem] border border-white/5 bg-slate-900/60 shadow-xl relative overflow-hidden group">
             <div class="flex items-center gap-4 mb-2 relative">
-              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-sky-500 to-teal-500">⏱️</div>
+              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-sky-500 to-teal-500">
+                <span class="material-symbols-outlined text-2xl">timer</span>
+              </div>
               <div>
                 <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest">Promedio Global</p>
                 <p class="text-2xl font-black text-white tabular-nums">{{ insights()?.metricas?.duracionPromedioMinutos }} <span class="text-sm text-slate-500 font-bold">min</span></p>
@@ -77,7 +83,9 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
 
           <div class="p-6 rounded-[2rem] border border-white/5 bg-slate-900/60 shadow-xl relative overflow-hidden group">
             <div class="flex items-center gap-4 mb-2 relative">
-              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-purple-500 to-pink-500">🔮</div>
+              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-purple-500 to-pink-500">
+                <span class="material-symbols-outlined text-2xl">auto_awesome</span>
+              </div>
               <div>
                 <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest">Predicción</p>
                 <p class="text-2xl font-black text-white tabular-nums">{{ insights()?.prediccion?.duracionEstimadaDias }} <span class="text-sm text-slate-500 font-bold">días</span></p>
@@ -88,7 +96,9 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
 
           <div class="p-6 rounded-[2rem] border border-white/5 bg-slate-900/60 shadow-xl relative overflow-hidden group">
             <div class="flex items-center gap-4 mb-2 relative">
-              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-emerald-500 to-green-500">🎯</div>
+              <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-xl bg-gradient-to-br from-emerald-500 to-green-500">
+                <span class="material-symbols-outlined text-2xl">track_changes</span>
+              </div>
               <div>
                 <p class="text-[10px] font-black text-slate-500 uppercase tracking-widest">Confianza Modelo</p>
                 <p class="text-2xl font-black text-white tabular-nums">{{ ((insights()?.prediccion?.confianza || 0) * 100) | number:'1.0-0' }}%</p>
@@ -116,7 +126,7 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
             <div class="flex-1 w-full relative">
               @if (insights()?.cuellosBottella?.length === 0) {
                 <div class="absolute inset-0 flex flex-col items-center justify-center text-slate-500">
-                  <div class="text-4xl mb-3">✅</div>
+                  <span class="material-symbols-outlined text-4xl text-emerald-400 mb-3">check_circle</span>
                   <p class="font-bold">No se detectaron cuellos de botella</p>
                 </div>
               } @else {
@@ -131,14 +141,16 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
             
             <div class="flex items-center justify-between mb-6 relative z-10">
               <div class="flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-indigo-500/20 flex items-center justify-center text-indigo-400">✨</div>
+                <div class="w-8 h-8 rounded-full bg-indigo-500/20 flex items-center justify-center text-indigo-400">
+                  <span class="material-symbols-outlined text-lg">auto_awesome</span>
+                </div>
                 <h3 class="font-bold text-white tracking-tight">Análisis de IA</h3>
               </div>
               <div class="flex items-center gap-2">
                 <button (click)="narrarInsights()" 
                         class="text-indigo-400 hover:text-indigo-300 transition-colors bg-indigo-500/10 hover:bg-indigo-500/20 p-2 rounded-xl flex items-center gap-1.5"
                         [title]="isNarrating ? 'Detener Narración' : 'Escuchar Conclusiones'">
-                  <span>{{ isNarrating ? '⏹️' : '🔊' }}</span>
+                  <span class="material-symbols-outlined text-base">{{ isNarrating ? 'stop_circle' : 'volume_up' }}</span>
                   <span class="text-[9px] font-bold uppercase tracking-wider">Escuchar</span>
                 </button>
                 <button (click)="cargarInsights()" class="text-indigo-400 hover:text-indigo-300 transition-colors bg-indigo-500/10 hover:bg-indigo-500/20 p-2 rounded-xl" title="Regenerar">
@@ -160,7 +172,7 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
                   @for (alerta of insights()?.alertas; track $index) {
                     <div class="p-3 rounded-xl border flex items-start gap-3"
                          [class]="alerta.nivel === 'CRITICAL' ? 'bg-red-500/10 border-red-500/20 text-red-200' : 'bg-amber-500/10 border-amber-500/20 text-amber-200'">
-                      <div class="mt-0.5">{{ alerta.nivel === 'CRITICAL' ? '⚠️' : '⚡' }}</div>
+                      <span class="material-symbols-outlined text-base mt-0.5">{{ alerta.nivel === 'CRITICAL' ? 'warning' : 'bolt' }}</span>
                       <p class="text-xs font-medium">{{ alerta.mensaje }}</p>
                     </div>
                   }

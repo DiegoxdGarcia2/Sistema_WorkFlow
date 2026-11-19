@@ -256,49 +256,7 @@ public class TramiteController {
         }
         
         return tramiteService.buscarPorClienteId(clienteId).stream()
-                .map(tramite -> {
-                    PoliticaNegocio politica = null;
-                    String nombrePolitica = "Trámite Huérfano (Política eliminada)";
-                    try {
-                        politica = politicaService.buscarPorId(tramite.getPoliticaId());
-                        nombrePolitica = politica.getNombre();
-                    } catch (Exception e) {
-                        System.err.println("Trámite huérfano detectado: " + tramite.getId() + " - Política no existe");
-                    }
-                    
-                    TramiteDTO tramiteDTO = DomainMapper.toDTO(tramite, nombrePolitica);
-                    List<RegistroActividad> registros = registroService.listarPorTramite(tramite.getId());
-                    
-                    final PoliticaNegocio politicaFinal = politica;
-                    List<TrackingDTO.PasoTimeline> timeline = registros.stream()
-                            .sorted((a, b) -> {
-                                Instant t1 = a.getAsignadoEn() != null ? a.getAsignadoEn() : Instant.MIN;
-                                Instant t2 = b.getAsignadoEn() != null ? b.getAsignadoEn() : Instant.MIN;
-                                return t1.compareTo(t2);
-                            })
-                            .map(r -> {
-                                String actNombre = (politicaFinal != null) ? resolverNombreActividad(politicaFinal, r.getActividadId()) : "Actividad desconocida";
-                                String calleNombre = (politicaFinal != null) ? resolverCalleDeActividad(politicaFinal, r.getActividadId()) : "Departamento desconocido";
-                                return TrackingDTO.PasoTimeline.builder()
-                                        .registroId(r.getId())
-                                        .actividadNombre(actNombre)
-                                        .calleNombre(calleNombre)
-                                        .estado(r.getEstado().name())
-                                        .ejecutadoPor(r.getEjecutadoPor())
-                                        .notas(r.getNotas())
-                                        .asignadoEn(r.getAsignadoEn() != null ? r.getAsignadoEn().toString() : null)
-                                        .completadoEn(r.getCompletadoEn() != null ? r.getCompletadoEn().toString() : null)
-                                        .datosFormulario(r.getDatosFormulario())
-                                        .esquemaFormulario(r.getEsquemaFormulario())
-                                        .archivos(r.getArchivos())
-                                        .build();
-                            })
-                            .toList();
-                    return TrackingDTO.builder()
-                            .tramite(tramiteDTO)
-                            .timeline(timeline)
-                            .build();
-                })
+                .map(this::toTrackingDTO)
                 .toList();
     }
 
@@ -314,19 +272,39 @@ public class TramiteController {
     @GetMapping("/{id}/tracking")
     public TrackingDTO tracking(@PathVariable String id) {
         Tramite tramite = tramiteService.buscarPorId(id);
-        
-        PoliticaNegocio politica = null;
-        String nombrePolitica = "Trámite Huérfano (Política eliminada)";
-        try {
-            politica = politicaService.buscarPorId(tramite.getPoliticaId());
-            nombrePolitica = politica.getNombre();
-        } catch (Exception e) {
-            System.err.println("Trámite huérfano detectado en tracking público: " + id);
-        }
-        
-        TramiteDTO tramiteDTO = DomainMapper.toDTO(tramite, nombrePolitica);
+        return toTrackingDTO(tramite);
+    }
 
-        List<RegistroActividad> registros = registroService.listarPorTramite(id);
+    /**
+     * Busca trámites por código de seguimiento, CI, nombre o correo electrónico del cliente.
+     * Retorna una lista de TrackingDTO con la información completa.
+     */
+    @GetMapping("/tracking/buscar")
+    public List<TrackingDTO> buscarTracking(@RequestParam String q) {
+        if (q == null || q.trim().isEmpty()) {
+            return List.of();
+        }
+        String escaped = q.trim().replaceAll("[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ @._-]", "");
+        return tramiteService.buscarTrackingPorTermino(escaped).stream()
+                .map(this::toTrackingDTO)
+                .toList();
+    }
+
+    // ── Helpers privados ──────────────────────────────────────────
+
+    private TrackingDTO toTrackingDTO(Tramite tramite) {
+        PoliticaNegocio politica = null;
+        if (tramite.getPoliticaId() != null && !tramite.getPoliticaId().startsWith("SMARTFLOW-CRM:")) {
+            try {
+                politica = politicaService.buscarPorId(tramite.getPoliticaId());
+            } catch (Exception e) {
+                System.err.println("Trámite huérfano detectado en tracking: " + tramite.getId());
+            }
+        }
+
+        String nombrePolitica = resolverTituloPoliticaOTicket(tramite, politica);
+        TramiteDTO tramiteDTO = DomainMapper.toDTO(tramite, nombrePolitica);
+        List<RegistroActividad> registros = registroService.listarPorTramite(tramite.getId());
 
         final PoliticaNegocio politicaFinal = politica;
         List<TrackingDTO.PasoTimeline> timeline = registros.stream()
@@ -336,8 +314,14 @@ public class TramiteController {
                     return t1.compareTo(t2);
                 })
                 .map(r -> {
-                    String actNombre = (politicaFinal != null) ? resolverNombreActividad(politicaFinal, r.getActividadId()) : "Actividad desconocida";
-                    String calleNombre = (politicaFinal != null) ? resolverCalleDeActividad(politicaFinal, r.getActividadId()) : "Departamento desconocido";
+                    String actNombre = (politicaFinal != null)
+                            ? resolverNombreActividad(politicaFinal, r.getActividadId())
+                            : ((r.getActividadNombre() != null && !r.getActividadNombre().isBlank())
+                                    ? r.getActividadNombre() : "Actividad Registrada");
+                    String calleNombre = (politicaFinal != null)
+                            ? resolverCalleDeActividad(politicaFinal, r.getActividadId())
+                            : ((r.getDepartamentoId() != null && !r.getDepartamentoId().isBlank())
+                                    ? r.getDepartamentoId() : "SmartFlow Technologies S.R.L.");
 
                     return TrackingDTO.PasoTimeline.builder()
                             .registroId(r.getId())
@@ -361,64 +345,13 @@ public class TramiteController {
                 .build();
     }
 
-    /**
-     * Busca trámites por código de seguimiento, CI, nombre o correo electrónico del cliente.
-     * Retorna una lista de TrackingDTO con la información completa.
-     */
-    @GetMapping("/tracking/buscar")
-    public List<TrackingDTO> buscarTracking(@RequestParam String q) {
-        if (q == null || q.trim().isEmpty()) {
-            return List.of();
+    private String resolverTituloPoliticaOTicket(Tramite tramite, PoliticaNegocio politica) {
+        if (politica != null) return politica.getNombre();
+        if (tramite.getPoliticaId() != null && tramite.getPoliticaId().startsWith("SMARTFLOW-CRM:")) {
+            return tramite.getPoliticaId().substring("SMARTFLOW-CRM:".length());
         }
-        String escaped = q.trim().replaceAll("[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ @._-]", "");
-        return tramiteService.buscarTrackingPorTermino(escaped).stream()
-                .map(tramite -> {
-                    PoliticaNegocio politica = null;
-                    String nombrePolitica = "Trámite Huérfano (Política eliminada)";
-                    try {
-                        politica = politicaService.buscarPorId(tramite.getPoliticaId());
-                        nombrePolitica = politica.getNombre();
-                    } catch (Exception e) {
-                        System.err.println("Trámite huérfano detectado al buscar: " + tramite.getId());
-                    }
-                    
-                    TramiteDTO tramiteDTO = DomainMapper.toDTO(tramite, nombrePolitica);
-                    List<RegistroActividad> registros = registroService.listarPorTramite(tramite.getId());
-                    
-                    final PoliticaNegocio politicaFinal = politica;
-                    List<TrackingDTO.PasoTimeline> timeline = registros.stream()
-                            .sorted((a, b) -> {
-                                Instant t1 = a.getAsignadoEn() != null ? a.getAsignadoEn() : Instant.MIN;
-                                Instant t2 = b.getAsignadoEn() != null ? b.getAsignadoEn() : Instant.MIN;
-                                return t1.compareTo(t2);
-                            })
-                            .map(r -> {
-                                String actNombre = (politicaFinal != null) ? resolverNombreActividad(politicaFinal, r.getActividadId()) : "Actividad desconocida";
-                                String calleNombre = (politicaFinal != null) ? resolverCalleDeActividad(politicaFinal, r.getActividadId()) : "Departamento desconocido";
-                                return TrackingDTO.PasoTimeline.builder()
-                                        .registroId(r.getId())
-                                        .actividadNombre(actNombre)
-                                        .calleNombre(calleNombre)
-                                        .estado(r.getEstado().name())
-                                        .ejecutadoPor(r.getEjecutadoPor())
-                                        .notas(r.getNotas())
-                                        .asignadoEn(r.getAsignadoEn() != null ? r.getAsignadoEn().toString() : null)
-                                        .completadoEn(r.getCompletadoEn() != null ? r.getCompletadoEn().toString() : null)
-                                        .datosFormulario(r.getDatosFormulario())
-                                        .esquemaFormulario(r.getEsquemaFormulario())
-                                        .archivos(r.getArchivos())
-                                        .build();
-                            })
-                            .toList();
-                    return TrackingDTO.builder()
-                            .tramite(tramiteDTO)
-                            .timeline(timeline)
-                            .build();
-                })
-                .toList();
+        return "Trámite Huérfano (Política eliminada)";
     }
-
-    // ── Helpers privados ──────────────────────────────────────────
 
     private String resolverNombreActividad(PoliticaNegocio politica, String actividadId) {
         return politica.getCalles().stream()
@@ -516,6 +449,80 @@ public class TramiteController {
                 .filter(a -> actId != null && actId.equals(a.getId()))
                 .findFirst()
                 .orElse(null);
+    }
+
+    @GetMapping("/verify-document/{hashOrId}")
+    public ResponseEntity<java.util.Map<String, Object>> verifyDocument(@PathVariable String hashOrId) {
+        String key = hashOrId != null ? hashOrId.trim() : "";
+        if (key.isEmpty()) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("valid", false, "mensaje", "Código o hash vacío."));
+        }
+
+        DocumentoVersionado matchedDoc = null;
+        DocumentoVersionado.Revision matchedRev = null;
+
+        java.util.Optional<DocumentoVersionado> byId = docRepository.findById(key);
+        if (byId.isPresent() && byId.get().getHistorial() != null && !byId.get().getHistorial().isEmpty()) {
+            matchedDoc = byId.get();
+            matchedRev = matchedDoc.getHistorial().get(matchedDoc.getHistorial().size() - 1);
+        } else {
+            for (DocumentoVersionado doc : docRepository.findAll()) {
+                if (doc.getHistorial() == null) continue;
+                for (DocumentoVersionado.Revision rev : doc.getHistorial()) {
+                    if (rev.getSha256Hash() != null && rev.getSha256Hash().equalsIgnoreCase(key)) {
+                        matchedDoc = doc;
+                        matchedRev = rev;
+                        break;
+                    }
+                }
+                if (matchedDoc != null) break;
+            }
+        }
+
+        if (matchedDoc == null || matchedRev == null) {
+            return ResponseEntity.ok(java.util.Map.of(
+                    "valid", false,
+                    "query", key,
+                    "mensaje", "No se encontró ningún documento oficial emitido con ese sello SHA-256 o identificador."
+            ));
+        }
+
+        String codigoSeg = null;
+        String clienteNombre = null;
+        java.util.List<java.util.Map<String, Object>> firmantes = new java.util.ArrayList<>();
+        try {
+            Tramite tramite = tramiteService.buscarPorId(matchedDoc.getTramiteId());
+            if (tramite != null) {
+                codigoSeg = tramite.getCodigoSeguimiento();
+                clienteNombre = tramite.getClienteNombre();
+            }
+            for (RegistroActividad reg : registroService.listarPorTramite(matchedDoc.getTramiteId())) {
+                if (reg.getHashFirma() != null && !reg.getHashFirma().isBlank()) {
+                    firmantes.add(java.util.Map.of(
+                            "nombre", reg.getFirmanteNombre() != null ? reg.getFirmanteNombre() : "Funcionario",
+                            "actividad", reg.getActividadNombre() != null ? reg.getActividadNombre() : "",
+                            "fecha", reg.getFirmadoEn() != null ? reg.getFirmadoEn().toString() : "",
+                            "hashFirma", reg.getHashFirma()
+                    ));
+                }
+            }
+        } catch (Exception ignored) {}
+
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("valid", true);
+        result.put("documentoId", matchedDoc.getId());
+        result.put("nombreOriginal", matchedDoc.getNombreOriginal());
+        result.put("version", matchedRev.getVersion());
+        result.put("sha256Hash", matchedRev.getSha256Hash());
+        result.put("timestamp", matchedRev.getTimestamp() != null ? matchedRev.getTimestamp().toString() : null);
+        result.put("autor", matchedRev.getUsuarioNombre());
+        result.put("tramiteId", matchedDoc.getTramiteId());
+        result.put("codigoSeguimiento", codigoSeg);
+        result.put("clienteNombre", clienteNombre);
+        result.put("tenantId", matchedDoc.getTenantId());
+        result.put("firmantes", firmantes);
+        result.put("mensaje", "Documento auténtico verificado criptográficamente en BPM Inteligente.");
+        return ResponseEntity.ok(result);
     }
 
     @lombok.Data

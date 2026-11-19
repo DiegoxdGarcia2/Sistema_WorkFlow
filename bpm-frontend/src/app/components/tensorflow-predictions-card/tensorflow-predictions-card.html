@@ -4,7 +4,10 @@
   <!-- Banner de Anomalía -->
   <div *ngIf="isAnomalo" 
        class="absolute top-0 left-0 right-0 py-1.5 px-4 bg-[#ff3366]/20 border-b border-[#ff3366]/50 text-center animate-pulse">
-    <span class="text-[10px] uppercase tracking-widest font-bold text-[#ff3366]">⚠️ CRITICAL ANOMALY DETECTED</span>
+    <span class="text-[10px] uppercase tracking-widest font-bold text-[#ff3366] inline-flex items-center gap-1">
+      <span class="material-symbols-outlined text-xs">warning</span>
+      CRITICAL ANOMALY DETECTED
+    </span>
   </div>
 
   <div class="mt-4 flex justify-between items-start">

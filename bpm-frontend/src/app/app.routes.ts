@@ -4,7 +4,12 @@ import { roleGuard } from './guards/role.guard';
 import { loggedInGuard } from './guards/logged-in.guard';
 
 export const routes: Routes = [
-  { path: '', redirectTo: 'login', pathMatch: 'full' },
+  { path: '', redirectTo: 'inicio', pathMatch: 'full' },
+  {
+    path: 'inicio',
+    loadComponent: () => import('./pages/landing/landing.component').then(m => m.LandingComponent),
+  },
+  { path: 'landing', redirectTo: 'inicio', pathMatch: 'full' },
   {
     path: 'login',
     canActivate: [loggedInGuard],
@@ -59,6 +64,14 @@ export const routes: Routes = [
   {
     path: 'tracking',
     loadComponent: () => import('./pages/tracking/tracking.component').then(m => m.TrackingComponent),
+  },
+  {
+    path: 'tracking/verify',
+    loadComponent: () => import('./pages/tracking/verify-document.component').then(m => m.VerifyDocumentComponent),
+  },
+  {
+    path: 'tracking/verify/:sha256',
+    loadComponent: () => import('./pages/tracking/verify-document.component').then(m => m.VerifyDocumentComponent),
   },
   {
     path: 'tracking/:id',

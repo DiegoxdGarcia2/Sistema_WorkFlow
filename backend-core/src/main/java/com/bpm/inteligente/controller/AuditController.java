@@ -51,6 +51,11 @@ public class AuditController {
         return auditService.listarPorTenant(tenantId, usuarioNombre, accion, fechaInicio, fechaFin, cargo, departamentoId, rol);
     }
 
+    @GetMapping("/tenant/{tenantId}/verify-chain")
+    public java.util.Map<String, Object> verificarCadena(@PathVariable String tenantId) {
+        return auditService.verificarIntegridadCadena(tenantId);
+    }
+
     @GetMapping("/tenant/{tenantId}/export/excel")
     public void exportToExcel(
             @PathVariable String tenantId,

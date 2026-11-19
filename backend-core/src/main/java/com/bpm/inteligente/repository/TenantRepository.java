@@ -9,5 +9,9 @@ public interface TenantRepository extends MongoRepository<Tenant, String> {
 
     Optional<Tenant> findByNombre(String nombre);
 
+    Optional<Tenant> findByStripeCustomerId(String stripeCustomerId);
+
+    Optional<Tenant> findByStripeSubscriptionId(String stripeSubscriptionId);
+
     boolean existsByNombre(String nombre);
 }

@@ -19,8 +19,8 @@ export interface UsuarioSesion {
   token: string; // JWT Bearer token
 }
 
-export interface LoginRequest { email:  string; password: string; }
-export interface RegistroEmpresaRequest { nombreEmpresa: string; nombreAdmin: string; email: string; password: string; }
+export interface LoginRequest { email: string; password: string; }
+export interface RegistroEmpresaRequest { nombreEmpresa: string; nombreAdmin: string; email: string; password: string; monedaPreferida?: string; planInicial?: string; }
 export interface RegistroClienteRequest { ci: string; email: string; password: string; }
 
 import { environment } from '../../environments/environment';
@@ -40,7 +40,7 @@ export class AuthService {
   private lastActivityUpdate = 0;
 
   constructor(
-    private http: HttpClient, 
+    private http: HttpClient,
     private router: Router,
     private injector: Injector
   ) {
@@ -53,7 +53,7 @@ export class AuthService {
       this.checkInactivity();
       if (this.usuario()) {
         if (this.isTokenExpired()) {
-          console.warn('⏰ Token JWT expirado. Cerrando sesión...');
+          console.warn('Token JWT expirado. Cerrando sesión...');
           this.logout();
         }
       }
@@ -81,7 +81,7 @@ export class AuthService {
     if (lastActiveStr) {
       const lastActive = parseInt(lastActiveStr, 10);
       if (Date.now() - lastActive > this.INACTIVITY_LIMIT_MS) {
-        console.warn('⏰ Sesión expirada por inactividad (30 min). Cerrando sesión...');
+        console.warn('Sesión expirada por inactividad (30 min). Cerrando sesión...');
         this.logout();
       }
     }
@@ -98,7 +98,7 @@ export class AuthService {
   isTokenExpired(): boolean {
     const token = this.getToken();
     if (!token) return true;
-    
+
     try {
       const payload = JSON.parse(atob(token.split('.')[1]));
       const expiresAt = payload.exp * 1000; // JWT exp es en segundos
@@ -128,7 +128,7 @@ export class AuthService {
     try {
       const data = JSON.parse(raw);
       if (data.version !== this.SESSION_VERSION) {
-        console.warn('🔄 LIMPIEZA FORZADA: Sesión pre-JWT detectada. Re-login requerido.');
+        console.warn('LIMPIEZA FORZADA: Sesión pre-JWT detectada. Re-login requerido.');
         this.clearStorage();
         this.usuario.set(null);
       }
@@ -155,10 +155,15 @@ export class AuthService {
     );
   }
 
+  prepareForFreshLogin(): void {
+    this.usuario.set(null);
+    this.clearStorage();
+  }
+
   logout(): void {
     this.usuario.set(null);
     this.clearStorage();
-    
+
     // Lazy injection to prevent circular dependencies
     import('./workflow.service').then(m => {
       try {
@@ -168,8 +173,8 @@ export class AuthService {
         // Ignore if not provided in root context yet
       }
     });
-    
-    this.router.navigate(['/login']);
+
+    this.router.navigate(['/inicio']);
   }
 
   // ── Private Helpers ───────────────────────────────────────
@@ -191,11 +196,11 @@ export class AuthService {
     const raw = localStorage.getItem(this.USER_KEY);
     const token = localStorage.getItem(this.TOKEN_KEY);
     if (!raw || !token) return null;
-    
+
     try {
       const data = JSON.parse(raw);
       const version = data.version;
-      
+
       // Limpiar si la versión cambió
       if (version !== this.SESSION_VERSION) {
         this.clearStorage();
@@ -206,7 +211,7 @@ export class AuthService {
       try {
         const payload = JSON.parse(atob(token.split('.')[1]));
         if (Date.now() >= payload.exp * 1000) {
-          console.warn('⏰ Token JWT expirado al cargar sesión.');
+          console.warn('Token JWT expirado al cargar sesión.');
           this.clearStorage();
           return null;
         }
@@ -214,7 +219,7 @@ export class AuthService {
         this.clearStorage();
         return null;
       }
-      
+
       return { ...data, token };
     } catch (e) {
       return null;

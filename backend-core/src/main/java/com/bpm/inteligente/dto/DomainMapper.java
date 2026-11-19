@@ -66,6 +66,10 @@ public final class DomainMapper {
 
 
     public static RegistroActividadDTO toDTO(RegistroActividad entity, String actividadNombre, String clienteNombre, String politicaId, java.util.List<String> documentosRequeridos) {
+        return toDTO(entity, actividadNombre, clienteNombre, politicaId, documentosRequeridos, false);
+    }
+
+    public static RegistroActividadDTO toDTO(RegistroActividad entity, String actividadNombre, String clienteNombre, String politicaId, java.util.List<String> documentosRequeridos, boolean requiereFirma) {
         return RegistroActividadDTO.builder()
                 .id(entity.getId())
                 .tramiteId(entity.getTramiteId())
@@ -81,6 +85,14 @@ public final class DomainMapper {
                 .completadoEn(entity.getCompletadoEn())
                 .clienteNombre(clienteNombre)
                 .politicaId(politicaId)
+                .requiereFirmaElectronica(requiereFirma)
+                .firmaElectronicaDataUrl(entity.getFirmaElectronicaDataUrl())
+                .firmanteNombre(entity.getFirmanteNombre())
+                .firmadoEn(entity.getFirmadoEn())
+                .hashFirma(entity.getHashFirma())
+                .razonamientoAgenteIa(entity.getRazonamientoAgenteIa())
+                .alertaSla80Emitida(entity.isAlertaSla80Emitida())
+                .alertaSla100Emitida(entity.isAlertaSla100Emitida())
                 .documentosRequeridos(documentosRequeridos != null ? documentosRequeridos : new java.util.ArrayList<>())
                 .build();
     }
@@ -97,6 +109,16 @@ public final class DomainMapper {
                 .emailContacto(entity.getEmailContacto())
                 .logoUrl(entity.getLogoUrl())
                 .lema(entity.getLema())
+                .planSuscripcion(entity.getPlanEfectivo())
+                .estadoSuscripcion(entity.getEstadoSuscripcionEfectivo())
+                .intervaloFacturacion(entity.getIntervaloFacturacion() != null ? entity.getIntervaloFacturacion() : "MONTH")
+                .monedaPreferida(entity.getMonedaPreferida() != null ? entity.getMonedaPreferida() : "USD")
+                .fechaFinPeriodoActual(entity.getFechaFinPeriodoActual())
+                .cancelarAlFinalizarPeriodo(entity.isCancelarAlFinalizarPeriodo())
+                .limiteUsuarios(entity.getLimiteUsuariosEfectivo())
+                .limitePoliticasActivas(entity.getLimitePoliticasActivasEfectivo())
+                .limiteTramitesMes(entity.getLimiteTramitesMesEfectivo())
+                .limiteStorageBytes(entity.getLimiteStorageBytesEfectivo())
                 .creadoEn(entity.getCreadoEn())
                 .build();
     }

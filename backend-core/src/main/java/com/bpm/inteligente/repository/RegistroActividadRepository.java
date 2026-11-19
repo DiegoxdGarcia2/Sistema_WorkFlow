@@ -32,4 +32,6 @@ public interface RegistroActividadRepository extends MongoRepository<RegistroAct
     List<RegistroActividad> findByEjecutadoPorAndEstadoOrderByCompletadoEnDesc(String ejecutadoPor, EstadoRegistro estado);
 
     long countByEstado(EstadoRegistro estado);
+
+    List<RegistroActividad> findByEstadoIn(List<EstadoRegistro> estados);
 }

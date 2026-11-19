@@ -22,13 +22,17 @@ import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactor
 import org.springframework.data.redis.connection.lettuce.LettucePoolingClientConfiguration;
 import org.apache.commons.pool2.impl.GenericObjectPoolConfig;
 
+import org.springframework.cache.annotation.CachingConfigurer;
+import org.springframework.cache.interceptor.CacheErrorHandler;
+import org.springframework.cache.Cache;
+
 import java.time.Duration;
 import java.util.logging.Logger;
 
 @Configuration
 @EnableCaching
 @EnableScheduling
-public class RedisConfig {
+public class RedisConfig implements CachingConfigurer {
 
     private static final Logger log = Logger.getLogger(RedisConfig.class.getName());
 
@@ -111,16 +115,49 @@ public class RedisConfig {
                 .build();
     }
 
+    @Override
+    public CacheErrorHandler errorHandler() {
+        return new CacheErrorHandler() {
+            @Override
+            public void handleCacheGetError(RuntimeException exception, Cache cache, Object key) {
+                log.warning("⚠️ Redis offline, cache GET omitido para clave " + key + ": " + exception.getMessage());
+            }
+
+            @Override
+            public void handleCachePutError(RuntimeException exception, Cache cache, Object key, Object value) {
+                log.warning("⚠️ Redis offline, cache PUT omitido para clave " + key + ": " + exception.getMessage());
+            }
+
+            @Override
+            public void handleCacheEvictError(RuntimeException exception, Cache cache, Object key) {
+                log.warning("⚠️ Redis offline, cache EVICT omitido para clave " + key + ": " + exception.getMessage());
+            }
+
+            @Override
+            public void handleCacheClearError(RuntimeException exception, Cache cache) {
+                log.warning("⚠️ Redis offline, cache CLEAR omitido: " + exception.getMessage());
+            }
+        };
+    }
+
     @Bean
     public RedisMessageListenerContainer redisMessageListenerContainer(
             RedisConnectionFactory connectionFactory,
             RedisWebSocketMessageListener messageListener) {
-        RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+        RedisMessageListenerContainer container = new RedisMessageListenerContainer() {
+            @Override
+            public void start() {
+                try {
+                    super.start();
+                } catch (Exception e) {
+                    log.warning("⚠️ No se pudo conectar a Redis en el inicio (Redis offline). La aplicación continuará funcionando normalmente: " + e.getMessage());
+                }
+            }
+        };
         container.setConnectionFactory(connectionFactory);
         container.addMessageListener(messageListener, new PatternTopic("websocket:politica:*"));
         container.addMessageListener(messageListener, new PatternTopic("websocket:documento:*"));
         container.addMessageListener(messageListener, new PatternTopic("websocket:tramite:cliente:*"));
-        // Allow start to fail gracefully when Redis is not available
         container.setErrorHandler(t -> log.warning("⚠️ Redis listener error (Redis might be offline): " + t.getMessage()));
         return container;
     }

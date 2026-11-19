@@ -1,5 +1,5 @@
 import { Component, OnInit } from '@angular/core';
-import { RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
+import { Router, RouterOutlet, RouterLink, RouterLinkActive } from '@angular/router';
 import { CommonModule } from '@angular/common';
 import { AuthService } from './services/auth.service';
 import { ChatbotComponent } from './components/chatbot.component';
@@ -37,7 +37,19 @@ export class App implements OnInit {
     { name: 'Pizarra', hex: '#64748b' },
   ];
 
-  constructor(public auth: AuthService) {}
+  constructor(public auth: AuthService, public router: Router) {}
+
+  get isLandingPage(): boolean {
+    const url = this.router.url.split('?')[0];
+    return (
+      url === '/' ||
+      url === '' ||
+      url.startsWith('/inicio') ||
+      url.startsWith('/landing') ||
+      url.startsWith('/login') ||
+      url.startsWith('/registro')
+    );
+  }
 
   ngOnInit() {
     const storedDark = localStorage.getItem('bpm-theme-dark');

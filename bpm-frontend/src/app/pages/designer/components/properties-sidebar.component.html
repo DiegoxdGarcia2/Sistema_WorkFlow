@@ -24,8 +24,33 @@
           <input [(ngModel)]="nodoSeleccionado()!.nombre" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-200 placeholder-slate-600 outline-none focus:border-indigo-500 transition-all disabled:opacity-50" placeholder="Nombre"></div>
         <div><label class="block text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500 mb-2">Tipo</label>
           <select [(ngModel)]="nodoSeleccionado()!.tipo" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-200 outline-none focus:border-indigo-500 transition-all appearance-none disabled:opacity-50">
-            <option value="INICIO">Inicio</option><option value="TAREA">Tarea</option><option value="DECISION">Decision</option><option value="FORK">Fork</option><option value="JOIN">Join</option><option value="FIN">Fin</option>
+            <option value="INICIO">Inicio</option><option value="TAREA">Tarea</option><option value="DECISION">Decision</option><option value="FORK">Fork</option><option value="JOIN">Join</option><option value="WEBHOOK">Webhook REST</option><option value="AGENTE_IA">Agente IA Autónomo</option><option value="FIN">Fin</option>
           </select></div>
+
+        <!-- Fase 2: SLA & Firma Electrónica -->
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <div>
+            <label class="block text-[9px] font-semibold uppercase tracking-[0.15em] text-slate-500 mb-1">SLA (Minutos)</label>
+            <input type="number" [(ngModel)]="nodoSeleccionado()!.slaMinutos" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" placeholder="Ej. 120" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 outline-none focus:border-indigo-500">
+          </div>
+          <label class="flex items-center gap-2 text-[11px] text-slate-300 mt-5 cursor-pointer">
+            <input type="checkbox" [(ngModel)]="nodoSeleccionado()!.requiereFirmaElectronica" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" class="rounded">
+            <span>Firma Digital</span>
+          </label>
+        </div>
+
+        <div *ngIf="nodoSeleccionado()!.tipo === 'WEBHOOK'" class="p-3 rounded-xl bg-sky-500/5 border border-sky-500/20 space-y-2">
+          <label class="block text-[9px] font-bold uppercase tracking-wider text-sky-400">Endpoint Webhook REST</label>
+          <input [(ngModel)]="nodoSeleccionado()!.webhookUrl" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" placeholder="https://api.empresa.com/webhook" class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none">
+          <select [(ngModel)]="nodoSeleccionado()!.webhookMetodo" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" class="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-300">
+            <option value="POST">POST</option><option value="PUT">PUT</option>
+          </select>
+        </div>
+
+        <div *ngIf="nodoSeleccionado()!.tipo === 'AGENTE_IA'" class="p-3 rounded-xl bg-cyan-500/5 border border-cyan-500/20 space-y-2">
+          <label class="block text-[9px] font-bold uppercase tracking-wider text-cyan-400">Instrucción del Agente IA</label>
+          <textarea [(ngModel)]="nodoSeleccionado()!.agenteIaInstruccion" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" rows="3" placeholder="Evalúa consistencia de datos y redacta el primer borrador..." class="w-full px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none resize-none"></textarea>
+        </div>
         <div><label class="block text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500 mb-2">Descripcion</label>
           <textarea [(ngModel)]="nodoSeleccionado()!.descripcion" (ngModelChange)="onNodeChange()" [disabled]="sel()!.estaActiva" rows="3" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-200 placeholder-slate-600 outline-none focus:border-indigo-500 transition-all resize-none disabled:opacity-50" placeholder="Descripcion opcional"></textarea></div>
         <div><label class="block text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-500 mb-2">Departamento</label>
@@ -411,7 +436,10 @@
               <span class="text-[10px] font-medium text-slate-400 truncate flex-1">{{ getNombreNodo(f.nodeId) }}</span>
             </div>
             <p class="text-[11px] text-slate-300 mt-2">{{ f.message }}</p>
-            <p class="text-[10px] text-slate-500 mt-1 italic">💡 {{ f.suggestion }}</p>
+            <p class="text-[10px] text-slate-500 mt-1 italic flex items-start gap-1">
+              <span class="material-symbols-outlined text-xs text-amber-400">lightbulb</span>
+              <span>{{ f.suggestion }}</span>
+            </p>
           </div>
         </div>
 

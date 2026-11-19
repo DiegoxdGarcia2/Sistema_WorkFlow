@@ -26,6 +26,9 @@ public class UsuarioController {
     private final UsuarioRepository usuarioRepo;
     private final AuditService auditService;
     private final PasswordEncoder passwordEncoder;
+    private final com.bpm.inteligente.service.SubscriptionQuotaService quotaService;
+    private final com.bpm.inteligente.repository.TenantRepository tenantRepo;
+    private final com.bpm.inteligente.service.EmailNotificationService emailService;
 
     @GetMapping("/tenant/{tenantId}")
     public List<Usuario> listarPorTenant(@PathVariable String tenantId) {
@@ -53,6 +56,7 @@ public class UsuarioController {
         if (usuarioRepo.existsByEmail(req.getEmail())) {
             throw new BusinessRuleException("El email '" + req.getEmail() + "' ya está registrado.");
         }
+        quotaService.validarCreacionUsuario(tenantId);
 
         Usuario nuevo = usuarioRepo.save(Usuario.builder()
                 .id(UUID.randomUUID().toString())
@@ -71,6 +75,11 @@ public class UsuarioController {
         auditService.registrar(tenantId, adminId, "Admin",
                 "CREAR_USUARIO", "Usuario", nuevo.getId(),
                 "Creó usuario " + nuevo.getNombre() + " con rol " + nuevo.getRol());
+
+        String tenantNombre = tenantRepo.findById(tenantId)
+                .map(t -> t.getNombre())
+                .orElse("SmartFlow BPM");
+        emailService.enviarBienvenidaUsuarioInterno(nuevo, tenantNombre, req.getPassword());
 
         return nuevo;
     }

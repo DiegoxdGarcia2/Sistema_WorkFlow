@@ -28,6 +28,7 @@ class ChatbotRequest(BaseModel):
     mensaje: str
     contextoSeccion: Optional[str] = None
     contextoDinamico: Optional[str] = None
+    tenantId: Optional[str] = None
     historial: list[ChatMessage] = Field(default_factory=list)
 
 

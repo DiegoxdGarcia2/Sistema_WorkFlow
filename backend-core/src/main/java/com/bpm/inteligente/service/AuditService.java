@@ -4,6 +4,7 @@ import com.bpm.inteligente.domain.AuditLog;
 import com.bpm.inteligente.domain.Usuario;
 import com.bpm.inteligente.domain.enums.RolUsuario;
 import com.bpm.inteligente.repository.AuditLogRepository;
+import com.bpm.inteligente.util.FileMediaUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -13,8 +14,12 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -22,11 +27,22 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AuditService {
 
+    public static final String GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
+
     private final AuditLogRepository repo;
     private final MongoTemplate mongoTemplate;
 
     public void registrar(String tenantId, String usuarioId, String usuarioNombre,
                           String accion, String entidad, String entidadId, String detalle) {
+        Instant ts = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        Optional<AuditLog> ultimoOpt = tenantId != null
+                ? repo.findFirstByTenantIdAndCurrentHashIsNotNullOrderBySequenceNumberDescTimestampDesc(tenantId)
+                : Optional.empty();
+
+        long nextSeq = ultimoOpt.map(u -> (u.getSequenceNumber() != null ? u.getSequenceNumber() : 0L) + 1L).orElse(1L);
+        String prevHash = ultimoOpt.map(AuditLog::getCurrentHash).orElse(GENESIS_HASH);
+        String currentHash = calcularHashBloque(nextSeq, prevHash, tenantId, usuarioId, accion, entidad, entidadId, detalle, ts);
+
         repo.save(AuditLog.builder()
                 .id(UUID.randomUUID().toString())
                 .tenantId(tenantId)
@@ -36,7 +52,86 @@ public class AuditService {
                 .entidad(entidad)
                 .entidadId(entidadId)
                 .detalle(detalle)
+                .sequenceNumber(nextSeq)
+                .prevHash(prevHash)
+                .currentHash(currentHash)
+                .timestamp(ts)
                 .build());
+    }
+
+    public String calcularHashBloque(
+            Long sequenceNumber,
+            String prevHash,
+            String tenantId,
+            String usuarioId,
+            String accion,
+            String entidad,
+            String entidadId,
+            String detalle,
+            Instant timestamp) {
+        String payload = String.join("|",
+                String.valueOf(sequenceNumber != null ? sequenceNumber : 0L),
+                prevHash != null ? prevHash : GENESIS_HASH,
+                tenantId != null ? tenantId : "",
+                usuarioId != null ? usuarioId : "",
+                accion != null ? accion : "",
+                entidad != null ? entidad : "",
+                entidadId != null ? entidadId : "",
+                detalle != null ? detalle : "",
+                String.valueOf(timestamp != null ? timestamp.toEpochMilli() : 0L)
+        );
+        return FileMediaUtils.sha256Hex(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    public Map<String, Object> verificarIntegridadCadena(String tenantId) {
+        List<AuditLog> chain = repo.findByTenantIdAndCurrentHashIsNotNullOrderBySequenceNumberAsc(tenantId);
+        List<AuditLog> todos = repo.findByTenantIdOrderByTimestampDesc(tenantId);
+        long legacyCount = Math.max(0L, (todos != null ? todos.size() : 0L) - (chain != null ? chain.size() : 0L));
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("tenantId", tenantId);
+        res.put("genesisHash", GENESIS_HASH);
+        res.put("legacyRecordsCount", legacyCount);
+
+        if (chain == null || chain.isEmpty()) {
+            res.put("valid", true);
+            res.put("totalBlocks", 0);
+            res.put("lastBlockHash", GENESIS_HASH);
+            res.put("message", "No hay bloques encadenados aún; la cadena génesis está lista.");
+            return res;
+        }
+
+        String expectedPrev = GENESIS_HASH;
+        for (AuditLog block : chain) {
+            if (!expectedPrev.equals(block.getPrevHash())) {
+                res.put("valid", false);
+                res.put("totalBlocks", chain.size());
+                res.put("brokenAtSequence", block.getSequenceNumber());
+                res.put("brokenAtId", block.getId());
+                res.put("message", "Ruptura de enlace prevHash en bloque #" + block.getSequenceNumber());
+                return res;
+            }
+            Instant ts = block.getTimestamp() != null ? block.getTimestamp().truncatedTo(ChronoUnit.MILLIS) : Instant.EPOCH;
+            String expectedHash = calcularHashBloque(
+                    block.getSequenceNumber(), block.getPrevHash(), block.getTenantId(),
+                    block.getUsuarioId(), block.getAccion(), block.getEntidad(),
+                    block.getEntidadId(), block.getDetalle(), ts);
+            if (!expectedHash.equals(block.getCurrentHash())) {
+                res.put("valid", false);
+                res.put("totalBlocks", chain.size());
+                res.put("brokenAtSequence", block.getSequenceNumber());
+                res.put("brokenAtId", block.getId());
+                res.put("message", "Alteración de contenido detectada (hash SHA-256 no coincide) en bloque #" + block.getSequenceNumber());
+                return res;
+            }
+            expectedPrev = block.getCurrentHash();
+        }
+
+        res.put("valid", true);
+        res.put("totalBlocks", chain.size());
+        res.put("lastBlockHash", expectedPrev);
+        res.put("message", "Integridad criptográfica verificada: " + chain.size() + " bloques SHA-256 intactos.");
+        return res;
     }
 
     public List<AuditLog> listarPorTenant(String tenantId) {

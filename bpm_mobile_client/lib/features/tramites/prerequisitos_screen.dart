@@ -129,11 +129,22 @@ class _PrerequisitosScreenState extends ConsumerState<PrerequisitosScreen> {
         },
       );
 
+      // Verificación opcional con Visión IA (IDP) tras subir el archivo
+      final visionRes = await uploadService.verifyDocumentWithVisionAi(
+        file: file,
+        requisitoEsperado: docName,
+      );
+
       if (mounted) {
+        final visionText = visionRes != null
+            ? ' | Visión IA: ${visionRes['scoreValidez'] ?? 0}% (${visionRes['diagnostico'] ?? 'Validado'})'
+            : '';
+        final isValid = visionRes == null || (visionRes['valido'] == true);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Documento "$docName" subido correctamente.'),
-            backgroundColor: Colors.green,
+            content: Text('Documento "$docName" subido.$visionText'),
+            backgroundColor: isValid ? Colors.green : Colors.orange.shade800,
+            duration: const Duration(seconds: 4),
           ),
         );
       }

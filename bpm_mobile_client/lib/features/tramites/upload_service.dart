@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:bpm_mobile_client/core/network/app_config.dart';
 import 'package:bpm_mobile_client/core/network/network_provider.dart';
 
 class UploadService {
@@ -50,6 +51,34 @@ class UploadService {
     } on DioException catch (e) {
       throw Exception('Fallo la carga de prerrequisitos: ${e.message}');
     }
+  }
+
+  /// Verifica semánticamente un documento o fotografía con Visión IA (IDP) en FastAPI.
+  Future<Map<String, dynamic>?> verifyDocumentWithVisionAi({
+    required File file,
+    required String requisitoEsperado,
+  }) async {
+    try {
+      final fileName = file.path.split(Platform.pathSeparator).last;
+      final formData = FormData.fromMap({
+        'file': await MultipartFile.fromFile(file.path, filename: fileName),
+        'requisitos_esperados': requisitoEsperado,
+      });
+      final aiDio = Dio(BaseOptions(
+        connectTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 15),
+      ));
+      final resp = await aiDio.post(
+        '${AppConfig.aiServiceUrl}/vision/verify-document',
+        data: formData,
+      );
+      if (resp.statusCode == 200 && resp.data is Map<String, dynamic>) {
+        return resp.data as Map<String, dynamic>;
+      }
+    } catch (_) {
+      // Degradación elegante si el microservicio IA está offline
+    }
+    return null;
   }
 }
 

@@ -14,6 +14,7 @@ brain/
 .gemini/
 AGENT.md
 agent_workspace_blueprint.md
+documentacion_obsidian/
 gtk3/
 tools/
 *.rdb
@@ -23,6 +24,8 @@ tools/
 *.env.local
 *.env.development.local
 *.pem
+*.jks
+key.properties
 *firebase-service-account.json
 *google-services.json
 cloudrun-env.yaml

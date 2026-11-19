@@ -35,7 +35,7 @@ export class ChatbotService {
   constructor(private http: HttpClient) { }
 
   consultar(mensaje: string, contextoSeccion: string, historial?: ChatMessageDto[]): Observable<ChatbotResponse> {
-    console.log('🚀 ChatbotService: Enviando pregunta (síncrona)...', { mensaje, contextoSeccion });
+    console.log('ChatbotService: Enviando pregunta (síncrona)...', { mensaje, contextoSeccion });
     const payload: ChatbotRequest = { mensaje, contextoSeccion, historial };
     return this.http.post<ChatbotResponse>(`${this.apiUrl}/consultar`, payload);
   }

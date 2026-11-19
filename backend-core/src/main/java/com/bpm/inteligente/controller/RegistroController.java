@@ -40,7 +40,9 @@ public class RegistroController {
                 request.getEsquemaFormulario(),
                 request.getDatosFormulario(),
                 request.getArchivos(),
-                request.getNotas());
+                request.getNotas(),
+                request.getFirmaElectronicaDataUrl(),
+                request.getFirmanteNombre());
         return toDTO(registro);
     }
 
@@ -93,6 +95,7 @@ public class RegistroController {
         String clienteNombre = null;
         String politicaId = null;
         List<String> documentosRequeridos = null;
+        boolean requiereFirma = false;
         try {
             Tramite tramite = tramiteService.buscarPorId(registro.getTramiteId());
             if (tramite != null) {
@@ -108,12 +111,13 @@ public class RegistroController {
                     if (actObj != null) {
                         actNombre = actObj.getNombre();
                         documentosRequeridos = actObj.getDocumentosRequeridos();
+                        requiereFirma = actObj.isRequiereFirmaElectronica();
                     }
                 }
             }
         } catch (Exception e) {
             // Silently fall back to defaults
         }
-        return DomainMapper.toDTO(registro, actNombre, clienteNombre, politicaId, documentosRequeridos);
+        return DomainMapper.toDTO(registro, actNombre, clienteNombre, politicaId, documentosRequeridos, requiereFirma);
     }
 }

@@ -19,4 +19,6 @@ public class CompletarTareaRequest {
     private Map<String, Object> datosFormulario;
     private java.util.List<com.bpm.inteligente.domain.RegistroActividad.ArchivoInfo> archivos;
     private String notas;
+    private String firmaElectronicaDataUrl;
+    private String firmanteNombre;
 }

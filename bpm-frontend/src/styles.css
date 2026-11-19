@@ -56,50 +56,47 @@
 
 /* Light Theme Variables & Slate Inversion */
 html.theme-light {
-  --bg-primary: #f8fafc;
-  --text-primary: #020617;
+  --bg-primary: #f1f5f9;
+  --text-primary: #0f172a;
   --text-secondary: #475569;
   
-  --glass-bg: rgba(255, 255, 255, 0.75);
-  --glass-border: rgba(15, 23, 42, 0.08);
-  --glass-shadow: 0 25px 50px -12px rgba(15, 23, 42, 0.05);
+  --glass-bg: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(15, 23, 42, 0.14);
+  --glass-shadow: 0 20px 40px -12px rgba(15, 23, 42, 0.08);
   
-  --input-bg: rgba(255, 255, 255, 0.95);
-  --border-color: rgba(15, 23, 42, 0.08);
+  --input-bg: #ffffff;
+  --border-color: rgba(15, 23, 42, 0.14);
 
   --chart-text: #475569;
-  --chart-grid: rgba(15, 23, 42, 0.05);
+  --chart-grid: rgba(15, 23, 42, 0.06);
 
   /* Canvas specific variables */
-  --canvas-dot: rgba(15, 23, 42, 0.08);
+  --canvas-dot: rgba(15, 23, 42, 0.1);
   --lane-fill-opacity: 0.12;
   --lane-border: rgba(15, 23, 42, 0.22);
-  --node-default-bg: rgba(255, 255, 255, 0.95);
-  --node-default-border: rgba(15, 23, 42, 0.15);
+  --node-default-bg: rgba(255, 255, 255, 0.96);
+  --node-default-border: rgba(15, 23, 42, 0.16);
 
-  /* Invert slate colors for light mode to preserve Tailwind classes */
-  --color-slate-950: #f8fafc;
-  --color-slate-900: #f1f5f9;
-  --color-slate-800: #e2e8f0;
-  --color-slate-700: #cbd5e1;
-  --color-slate-600: #94a3b8;
-  --color-slate-500: #64748b; /* High-contrast labels */
-  --color-slate-400: #475569; /* High-contrast labels */
-  --color-slate-300: #334155;
-  --color-slate-200: #1e293b;
-  --color-slate-100: #0f172a;
+  /* Invert slate colors for light mode so surfaces & borders separate cleanly */
+  --color-slate-950: #f1f5f9;
+  --color-slate-900: #ffffff;
+  --color-slate-800: #cbd5e1;
+  --color-slate-700: #94a3b8;
+  --color-slate-600: #64748b;
+  --color-slate-500: #475569;
+  --color-slate-400: #334155;
+  --color-slate-300: #1e293b;
+  --color-slate-200: #0f172a;
+  --color-slate-100: #020617;
   --color-slate-50: #020617;
 
-  /* Mix indigo/sky text scales with black in Light Mode so they are readable on white bg */
-  --color-indigo-300: color-mix(in srgb, var(--primary-color) 80%, #000000);
-  --color-indigo-400: color-mix(in srgb, var(--primary-color) 90%, #000000);
-  --color-sky-300: color-mix(in srgb, var(--secondary-color) 80%, #000000);
-  --color-sky-400: color-mix(in srgb, var(--secondary-color) 90%, #000000);
-
-  /* Override text-white where it shouldn't show as white in Light Mode */
-  .text-white:not(.btn, .badge, [class*="bg-indigo"], [class*="bg-sky"], [class*="bg-emerald"], [class*="bg-red"], [class*="bg-gradient"]) {
-    color: var(--color-slate-50) !important;
-  }
+  /* Mix indigo/sky pastel scales with black in Light Mode so text is readable on white bg */
+  --color-indigo-200: color-mix(in srgb, var(--primary-color) 70%, #000000);
+  --color-indigo-300: color-mix(in srgb, var(--primary-color) 78%, #000000);
+  --color-indigo-400: color-mix(in srgb, var(--primary-color) 88%, #000000);
+  --color-sky-200: color-mix(in srgb, var(--secondary-color) 70%, #000000);
+  --color-sky-300: color-mix(in srgb, var(--secondary-color) 78%, #000000);
+  --color-sky-400: color-mix(in srgb, var(--secondary-color) 88%, #000000);
 }
 
 html, body {
@@ -180,15 +177,165 @@ app-designer-canvas {
 
 /* Scoping corrected: styles moved to designer-canvas.component.css */
 
-/* ─── Light Mode Overrides for Translucent White Borders & Dividers ─── */
-html.theme-light .border-white\/5 { border-color: rgba(15, 23, 42, 0.08) !important; }
-html.theme-light .border-white\/10 { border-color: rgba(15, 23, 42, 0.14) !important; }
-html.theme-light .border-white\/20 { border-color: rgba(15, 23, 42, 0.22) !important; }
+/* ─── Light Mode Contrast, Surfaces, Borders & Button Text Overrides ─── */
+html.theme-light .border-white\/5 { border-color: rgba(15, 23, 42, 0.12) !important; }
+html.theme-light .border-white\/10 { border-color: rgba(15, 23, 42, 0.16) !important; }
+html.theme-light .border-white\/20 { border-color: rgba(15, 23, 42, 0.24) !important; }
 html.theme-light .border-white\/30 { border-color: rgba(15, 23, 42, 0.35) !important; }
+html.theme-light .border-slate-800,
+html.theme-light .border-slate-800\/40,
+html.theme-light .border-slate-800\/50,
+html.theme-light .border-slate-800\/60,
+html.theme-light .border-slate-800\/80,
+html.theme-light .border-slate-700,
+html.theme-light .border-slate-700\/50 {
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+html.theme-light .ring-white\/5,
+html.theme-light .ring-white\/10 {
+  --tw-ring-color: rgba(15, 23, 42, 0.1) !important;
+}
 
-/* In case of dividing lines */
-html.theme-light .divide-white\/5 > * + * { border-color: rgba(15, 23, 42, 0.08) !important; }
-html.theme-light .divide-white\/10 > * + * { border-color: rgba(15, 23, 42, 0.14) !important; }
+/* Dividing lines */
+html.theme-light .divide-white\/5 > * + *,
+html.theme-light .divide-slate-800\/40 > * + *,
+html.theme-light .divide-slate-800\/50 > * + * { border-color: rgba(15, 23, 42, 0.1) !important; }
+html.theme-light .divide-white\/10 > * + *,
+html.theme-light .divide-slate-800 > * + * { border-color: rgba(15, 23, 42, 0.15) !important; }
+
+/* Card, input and subtle container backgrounds */
+html.theme-light .bg-slate-900\/30,
+html.theme-light .bg-slate-900\/40,
+html.theme-light .bg-slate-900\/50,
+html.theme-light .bg-slate-900\/60,
+html.theme-light .bg-slate-900\/80,
+html.theme-light .bg-slate-900\/90 {
+  background-color: rgba(255, 255, 255, 0.94) !important;
+  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06);
+}
+html.theme-light .bg-slate-950\/20:not(.fixed),
+html.theme-light .bg-slate-950\/30:not(.fixed),
+html.theme-light .bg-slate-950\/40:not(.fixed),
+html.theme-light .bg-slate-950\/50:not(.fixed),
+html.theme-light .bg-slate-950\/60:not(.fixed),
+html.theme-light .bg-slate-950\/70:not(.fixed),
+html.theme-light .bg-slate-950\/80:not(.fixed),
+html.theme-light .bg-slate-950\/90:not(.fixed) {
+  background-color: #f8fafc !important;
+}
+html.theme-light .bg-slate-950.fixed,
+html.theme-light .bg-slate-950\/80.fixed,
+html.theme-light .bg-slate-950\/40.fixed {
+  background-color: rgba(15, 23, 42, 0.45) !important;
+}
+html.theme-light .bg-white\/\[0\.02\],
+html.theme-light .bg-white\/\[0\.03\],
+html.theme-light .bg-white\/5,
+html.theme-light .bg-white\/10 {
+  background-color: rgba(15, 23, 42, 0.04) !important;
+}
+html.theme-light .hover\:bg-white\/5:hover,
+html.theme-light .hover\:bg-white\/10:hover {
+  background-color: rgba(15, 23, 42, 0.08) !important;
+}
+html.theme-light .bg-slate-800\/40,
+html.theme-light .bg-slate-800\/50,
+html.theme-light .bg-slate-800\/80 {
+  background-color: rgba(226, 232, 240, 0.85) !important;
+}
+html.theme-light .bg-gradient-to-b.from-indigo-950\/40 {
+  background: linear-gradient(to bottom, #eef2ff, #ffffff) !important;
+}
+html.theme-light .bg-clip-text.text-transparent.from-white {
+  background-image: linear-gradient(to right, #0f172a, #475569) !important;
+}
+
+/* Text-white defaults to dark ink on light surfaces */
+html.theme-light .text-white {
+  color: #0f172a !important;
+}
+html.theme-light .hover\:text-white:hover {
+  color: #020617 !important;
+}
+
+/* Dark-mode pastel accents darkened for light surfaces */
+html.theme-light .text-emerald-300,
+html.theme-light .text-emerald-400 { color: #047857 !important; }
+html.theme-light .text-amber-200,
+html.theme-light .text-amber-300,
+html.theme-light .text-amber-400 { color: #b45309 !important; }
+html.theme-light .text-yellow-300,
+html.theme-light .text-yellow-400 { color: #a16207 !important; }
+html.theme-light .text-rose-300,
+html.theme-light .text-rose-400 { color: #be123c !important; }
+html.theme-light .text-red-200,
+html.theme-light .text-red-300,
+html.theme-light .text-red-400 { color: #b91c1c !important; }
+html.theme-light .text-blue-200,
+html.theme-light .text-blue-300,
+html.theme-light .text-blue-400 { color: #1d4ed8 !important; }
+html.theme-light .text-cyan-300,
+html.theme-light .text-cyan-400 { color: #0e7490 !important; }
+html.theme-light .text-violet-300,
+html.theme-light .text-violet-400,
+html.theme-light .text-purple-300,
+html.theme-light .text-purple-400 { color: #6d28d9 !important; }
+html.theme-light .text-orange-300,
+html.theme-light .text-orange-400 { color: #c2410c !important; }
+
+/* Preserve crisp white ink inside SOLID colored buttons, badges and gradient pills */
+html.theme-light :is(
+  .btn, .badge,
+  .bg-indigo-500, .bg-indigo-600, .bg-indigo-700,
+  .bg-sky-500, .bg-sky-600, .bg-sky-700,
+  .bg-blue-500, .bg-blue-600, .bg-blue-700,
+  .bg-emerald-500, .bg-emerald-600, .bg-emerald-700,
+  .bg-green-500, .bg-green-600, .bg-green-700,
+  .bg-red-500, .bg-red-600, .bg-red-700,
+  .bg-rose-500, .bg-rose-600, .bg-rose-700,
+  .bg-amber-500, .bg-amber-600,
+  .bg-orange-500, .bg-orange-600,
+  .bg-violet-500, .bg-violet-600,
+  .bg-purple-500, .bg-purple-600,
+  .bg-cyan-500, .bg-cyan-600,
+  .bg-gradient-to-r:not(.bg-clip-text, [class*="from-emerald-500/"], [class*="from-indigo-500/"]),
+  .bg-gradient-to-br:not([class*="from-indigo-500/"])
+),
+html.theme-light :is(
+  .btn, .badge,
+  .bg-indigo-500, .bg-indigo-600, .bg-indigo-700,
+  .bg-sky-500, .bg-sky-600, .bg-sky-700,
+  .bg-blue-500, .bg-blue-600, .bg-blue-700,
+  .bg-emerald-500, .bg-emerald-600, .bg-emerald-700,
+  .bg-green-500, .bg-green-600, .bg-green-700,
+  .bg-red-500, .bg-red-600, .bg-red-700,
+  .bg-rose-500, .bg-rose-600, .bg-rose-700,
+  .bg-amber-500, .bg-amber-600,
+  .bg-orange-500, .bg-orange-600,
+  .bg-violet-500, .bg-violet-600,
+  .bg-purple-500, .bg-purple-600,
+  .bg-cyan-500, .bg-cyan-600,
+  .bg-gradient-to-r:not(.bg-clip-text, [class*="from-emerald-500/"], [class*="from-indigo-500/"]),
+  .bg-gradient-to-br:not([class*="from-indigo-500/"])
+) :is(.text-white, .text-blue-200, .text-blue-300, .text-indigo-200, .text-indigo-300, .text-sky-200, .text-emerald-200) {
+  color: #ffffff !important;
+}
+
+/* Explicit disabled solid buttons in Light Mode */
+html.theme-light button:disabled.disabled\:bg-slate-800 {
+  background-color: #e2e8f0 !important;
+  color: #475569 !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* AI Prose markdown in Light Mode */
+html.theme-light .prose-invert {
+  color: #1e293b !important;
+  --tw-prose-body: #1e293b;
+  --tw-prose-headings: #0f172a;
+  --tw-prose-bold: #0f172a;
+  --tw-prose-bullets: #475569;
+}
 
 /* ─── FlowPulse Stitch Typography Utilities ─── */
 .font-mono-data {

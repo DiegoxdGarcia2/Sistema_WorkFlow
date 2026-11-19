@@ -69,6 +69,11 @@ import { AuthService } from '../../services/auth.service';
             <p class="text-xs text-slate-500 font-medium">¿Tu empresa no está registrada?
               <a routerLink="/registro" class="text-indigo-400 hover:text-indigo-300 font-bold ml-1 transition-colors">Empieza aquí</a>
             </p>
+            <div class="pt-2">
+              <a routerLink="/inicio" class="inline-flex items-center gap-1.5 text-xs font-bold text-sky-400 hover:text-orange-400 transition-colors">
+                Explorar Sitio Web Oficial, Planes y Soporte (SmartFlow Technologies S.R.L.)
+              </a>
+            </div>
           </div>
         </div>
       </div>

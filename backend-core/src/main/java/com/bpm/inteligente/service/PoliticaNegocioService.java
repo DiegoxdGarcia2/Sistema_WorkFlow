@@ -28,6 +28,7 @@ public class PoliticaNegocioService {
 
     private final PoliticaNegocioRepository politicaRepo;
     private final TenantRepository tenantRepo;
+    private final SubscriptionQuotaService quotaService;
 
     /**
      * Crea una nueva política. Si viene vacía (sin calles/actividades),
@@ -98,6 +99,7 @@ public class PoliticaNegocioService {
     @CacheEvict(value = {"politicas", "politicas_por_tenant", "politicas_activas_por_tenant"}, allEntries = true)
     public PoliticaNegocio activar(String politicaId) {
         PoliticaNegocio politica = buscarPorId(politicaId);
+        quotaService.validarActivacionPolitica(politica.getTenantId(), politica.getNombre());
         validarEstructuraGrafo(politica);
 
         // Despublicar todas las otras versiones activas con el mismo nombre en el mismo tenant

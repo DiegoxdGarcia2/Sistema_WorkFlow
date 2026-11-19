@@ -22,4 +22,7 @@ public class RegistroEmpresaRequest {
 
     @NotBlank
     private String password;
+
+    private String planInicial;      // STARTER | PRO | ENTERPRISE (opcional)
+    private String monedaPreferida;  // USD | BOB (opcional)
 }

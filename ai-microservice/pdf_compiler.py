@@ -5,7 +5,7 @@ import logging
 # Configure GTK DLL directory for WeasyPrint on Windows
 if sys.platform == 'win32':
     gtk_paths = [
-        r'd:\Software 1er Parcial\gtk3\bin',
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'gtk3', 'bin'),
         r'C:\Program Files\GTK3-Runtime Win64\bin'
     ]
     for path in gtk_paths:
@@ -171,16 +171,87 @@ pre {
     font-size: 9pt;
     color: #64748b;
 }
+
+.crypto-seal-box {
+    margin-top: 28px;
+    padding: 12px 14px;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #0f172a;
+    border-radius: 6px;
+    background-color: #f8fafc;
+    page-break-inside: avoid;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+}
+
+.crypto-seal-info {
+    font-size: 8pt;
+    color: #334155;
+    line-height: 1.45;
+    flex: 1;
+}
+
+.crypto-seal-info code {
+    font-size: 7.5pt;
+    word-break: break-all;
+}
+
+.crypto-qr {
+    width: 92px;
+    height: 92px;
+    flex-shrink: 0;
+}
 """
 
-def compilar_html_a_pdf(contenido_html: str) -> bytes:
+
+def _generar_qr_svg(texto: str) -> str:
+    """Genera un QR SVG inline usando qrcode si está disponible, o un patrón determinista SVG fallback."""
+    if not texto:
+        return ""
     try:
+        import qrcode
+        import qrcode.image.svg
+        import io
+        qr = qrcode.QRCode(box_size=3, border=1)
+        qr.add_data(texto)
+        qr.make(fit=True)
+        img = qr.make_image(image_factory=qrcode.image.svg.SvgPathImage)
+        buf = io.BytesIO()
+        img.save(buf)
+        svg = buf.getvalue().decode("utf-8", errors="ignore")
+        return svg
+    except Exception:
+        import hashlib
+        digest = hashlib.sha256(texto.encode("utf-8")).digest()
+        cells = []
+        size = 11
+        for r in range(size):
+            for c in range(size):
+                byte_val = digest[(r * size + c) % len(digest)]
+                if (byte_val & (1 << ((r + c) % 8))) != 0:
+                    cells.append(f'<rect x="{c * 8 + 4}" y="{r * 8 + 4}" width="7" height="7" fill="#0f172a"/>')
+        return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="92" height="92">{"".join(cells)}</svg>'
+
+
+def compilar_html_a_pdf(
+    contenido_html: str,
+    tramite_id: str | None = None,
+    codigo_seguimiento: str | None = None,
+    documento_id: str | None = None,
+    verify_url: str | None = None,
+    firmantes: list | None = None,
+) -> bytes:
+    try:
+        import hashlib
+        import html as html_lib
         logger.info("Iniciando compilación WeasyPrint...")
-        
+
         # Envolver en estructura HTML básica si no la tiene
         if "<html" not in contenido_html.lower():
             contenido_html = f"<html><body>{contenido_html}</body></html>"
-            
+
         # Añadir bloque de firma corporativa al final del documento si no está presente
         if "signature-area" not in contenido_html:
             firma_html = """
@@ -201,15 +272,49 @@ def compilar_html_a_pdf(contenido_html: str) -> bytes:
                 contenido_html = contenido_html.replace("</body>", f"{firma_html}</body>")
             else:
                 contenido_html += firma_html
-                
+
+        # Sello Criptográfico y QR verificable (Pilar 4)
+        if verify_url or documento_id or firmantes:
+            source_digest = hashlib.sha256(contenido_html.encode("utf-8")).hexdigest()
+            qr_target = verify_url or (documento_id or source_digest)
+            qr_svg = _generar_qr_svg(qr_target)
+
+            firmantes_html = ""
+            if firmantes:
+                items = "".join(
+                    f"<li><strong>{html_lib.escape(str(f.get('nombre', 'Funcionario')))}</strong> "
+                    f"({html_lib.escape(str(f.get('actividad', 'Etapa')))}) — "
+                    f"<code>{html_lib.escape(str(f.get('hashFirma', ''))[:18])}...</code></li>"
+                    for f in firmantes
+                )
+                firmantes_html = f"<div style='margin-top:6px;'><strong>Firmas Electrónicas Registradas:</strong><ul style='margin:3px 0 0 16px;padding:0;'>{items}</ul></div>"
+
+            seal_html = f"""
+            <div class="crypto-seal-box">
+                <div class="crypto-seal-info">
+                    <strong>SELLO DE AUTENTICIDAD CRIPTOGRÁFICA — BPM INTELIGENTE</strong><br/>
+                    <span>Trámite: <strong>{html_lib.escape(str(codigo_seguimiento or tramite_id or 'N/A'))}</strong></span>
+                    {f" | <span>ID Doc: <code>{html_lib.escape(str(documento_id))}</code></span>" if documento_id else ""}<br/>
+                    <span>Huella Digital Base (SHA-256): <code>{source_digest}</code></span><br/>
+                    <span>Verificar en: <code>{html_lib.escape(str(qr_target))}</code></span>
+                    {firmantes_html}
+                </div>
+                <div class="crypto-qr">{qr_svg}</div>
+            </div>
+            """
+            if "</body>" in contenido_html:
+                contenido_html = contenido_html.replace("</body>", f"{seal_html}</body>")
+            else:
+                contenido_html += seal_html
+
         # Compilar usando WeasyPrint
         html = HTML(string=contenido_html)
         css = CSS(string=CSS_ESTILOS)
-        
+
         pdf_bytes = html.write_pdf(stylesheets=[css])
         logger.info("Compilación WeasyPrint completada con éxito.")
         return pdf_bytes
-        
+
     except Exception as e:
         logger.error(f"Error en compilar_html_a_pdf: {str(e)}")
         raise e

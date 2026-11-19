@@ -21,7 +21,9 @@ import { TensorflowService } from '../../services/tensorflow.service';
       <nav class="border-b border-slate-800 bg-slate-900/50 backdrop-blur-md sticky top-0 z-50">
         <div class="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
           <div class="flex items-center gap-3">
-            <div class="w-10 h-10 bg-indigo-500 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20">⚡</div>
+            <div class="w-10 h-10 bg-indigo-500 rounded-xl flex items-center justify-center shadow-lg shadow-indigo-500/20 text-white">
+              <span class="material-symbols-outlined text-xl">bolt</span>
+            </div>
             <div>
               <h2 class="text-sm font-bold tracking-tight">Portal del Cliente</h2>
               <p class="text-[10px] text-slate-500 uppercase tracking-widest">{{ user?.nombre }} {{ user?.apellido }}</p>
@@ -126,12 +128,15 @@ import { TensorflowService } from '../../services/tensorflow.service';
           </div>
         } @else if (error) {
           <div class="p-6 rounded-3xl bg-red-500/5 border border-red-500/20 text-center">
-            <p class="text-red-400 mb-2">❌ {{ error }}</p>
-            <button (click)="cargarMisTramites()" class="text-indigo-400 text-xs font-bold hover:underline">Reintentar</button>
+            <p class="text-red-400 mb-2 inline-flex items-center justify-center gap-2">
+              <span class="material-symbols-outlined text-base">cancel</span>
+              <span>{{ error }}</span>
+            </p>
+            <div><button (click)="cargarMisTramites()" class="text-indigo-400 text-xs font-bold hover:underline">Reintentar</button></div>
           </div>
         } @else if (misTramites.length === 0) {
           <div class="text-center py-32 rounded-3xl border border-dashed border-slate-800 bg-slate-900/20">
-            <div class="text-5xl mb-6 opacity-20">📂</div>
+            <span class="material-symbols-outlined text-5xl mb-6 opacity-20 block">folder_open</span>
             <h3 class="text-xl font-bold text-slate-300">No tienes trámites registrados</h3>
             <p class="text-slate-500 text-sm mt-2">Cuando inicies un trámite en la institución, aparecerá aquí.</p>
           </div>
@@ -197,7 +202,7 @@ import { TensorflowService } from '../../services/tensorflow.service';
                               @if (prediccionCargando) {
                                 <div class="w-4 h-4 border-2 border-indigo-400/20 border-t-indigo-400 rounded-full animate-spin"></div>
                               } @else {
-                                🔮
+                                <span class="material-symbols-outlined text-xl">auto_awesome</span>
                               }
                             </div>
                             <div>
@@ -225,7 +230,10 @@ import { TensorflowService } from '../../services/tensorflow.service';
 
                    <!-- Timeline -->
                    <div class="space-y-6">
-                      <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-[0.2em]">📋 Historial de Pasos</h3>
+                      <h3 class="text-[10px] font-bold text-slate-500 uppercase tracking-[0.2em] flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-sm">timeline</span>
+                        Historial de Pasos
+                      </h3>
                       <div class="relative pl-8">
                         <div class="absolute left-[15px] top-4 bottom-4 w-0.5 bg-slate-800"></div>
                         
@@ -242,7 +250,10 @@ import { TensorflowService } from '../../services/tensorflow.service';
                               <div class="flex justify-between items-start mb-2">
                                 <div>
                                   <h4 class="font-bold text-slate-200">{{ p.actividadNombre }}</h4>
-                                  <span class="text-[10px] text-slate-500">🏢 {{ p.calleNombre }}</span>
+                                  <span class="text-[10px] text-slate-500 inline-flex items-center gap-1">
+                                    <span class="material-symbols-outlined text-xs">domain</span>
+                                    {{ p.calleNombre }}
+                                  </span>
                                 </div>
                                 <span class="px-2 py-0.5 rounded text-[9px] font-bold ring-1 ring-inset"
                                       [class]="getEstadoPasoClasses(p.estado)">
@@ -266,7 +277,7 @@ import { TensorflowService } from '../../services/tensorflow.service';
                 </div>
               } @else {
                 <div class="h-full flex flex-col items-center justify-center py-32 text-center opacity-30">
-                  <div class="text-6xl mb-6">🔍</div>
+                  <span class="material-symbols-outlined text-6xl mb-6 block">search</span>
                   <p class="text-sm font-medium">Selecciona un trámite de la lista para ver sus detalles</p>
                 </div>
               }
@@ -280,7 +291,7 @@ import { TensorflowService } from '../../services/tensorflow.service';
             <div class="w-full max-w-lg bg-slate-900 border border-white/10 rounded-[3rem] shadow-2xl flex flex-col relative animate-fade-in overflow-hidden p-8 space-y-6">
               <div class="flex items-center justify-between pb-4 border-b border-white/5">
                 <div class="flex items-center gap-3">
-                  <span class="text-2xl">🔒</span>
+                  <span class="material-symbols-outlined text-2xl text-indigo-400">lock</span>
                   <div>
                     <h3 class="text-lg font-bold text-white">Documentos Requeridos</h3>
                     <p class="text-[10px] text-slate-500 font-bold uppercase tracking-widest">{{ aiSuggestedPolicy.politicaNombre }}</p>
@@ -316,10 +327,12 @@ import { TensorflowService } from '../../services/tensorflow.service';
                         <input type="file" (change)="onPrereqFileSelected($event, req)" class="hidden" [id]="'client-prereq-' + $index" [disabled]="subiendoPrerequisito[req]">
                         <label [for]="'client-prereq-' + $index" *ngIf="!tienePrerequisito(req)"
                                class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-[10px] font-black uppercase tracking-wider cursor-pointer flex items-center gap-1 transition-all">
-                          <span>{{ subiendoPrerequisito[req] ? '⏳' : '📤' }}</span>
+                          <span class="material-symbols-outlined text-sm" [class.animate-spin]="subiendoPrerequisito[req]">{{ subiendoPrerequisito[req] ? 'progress_activity' : 'upload_file' }}</span>
                           <span>Subir</span>
                         </label>
-                        <button *ngIf="tienePrerequisito(req)" (click)="eliminarPrerequisito(req)" class="text-red-500 hover:text-red-400 text-sm p-2">🗑️</button>
+                        <button *ngIf="tienePrerequisito(req)" (click)="eliminarPrerequisito(req)" class="text-red-500 hover:text-red-400 p-2 cursor-pointer" title="Eliminar archivo">
+                          <span class="material-symbols-outlined text-base">delete</span>
+                        </button>
                       } @else {
                         <input [type]="getReqType(req) === 'número' ? 'number' : (getReqType(req) === 'fecha' ? 'date' : 'text')"
                                [value]="prereqInputs[req] || ''"

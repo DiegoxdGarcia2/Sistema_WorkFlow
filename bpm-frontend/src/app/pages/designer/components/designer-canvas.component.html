@@ -59,7 +59,7 @@
               [style.color]="conn.color"
               [ngClass]="{'conn-selected': transicionSeleccionada()?.id === conn.id}"/>
         <!-- Label -->
-        <text *ngIf="conn.label" [attr.x]="conn.labelX" [attr.y]="conn.labelY" class="fill-slate-400 font-medium" font-size="10" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif">{{ conn.label }}</text>
+        <text *ngIf="conn.label" [attr.x]="conn.labelX" [attr.y]="conn.labelY" class="fill-slate-400 font-medium" font-size="10" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" style="paint-order: stroke; stroke: var(--bg-canvas, #0f172a); stroke-width: 4px; stroke-linejoin: round;">{{ conn.label }}</text>
       </ng-container>
       <!-- Temp connection line -->
       <line *ngIf="(connMode().active || isCreatingConn) && getSourceCenter()" class="temp-conn-line"
@@ -95,7 +95,26 @@
                  'bg-blue-500': finding.severity === 'INFO'
                }"
                [title]="finding.message">
-             <span>{{ finding.severity === 'CRITICAL' ? '⚠️ CRÍTICO' : '⚡ LENTO' }}</span>
+             <span class="inline-flex items-center gap-1">
+               <span class="material-symbols-outlined text-[11px]">{{ finding.severity === 'CRITICAL' ? 'warning' : 'bolt' }}</span>
+               {{ finding.severity === 'CRITICAL' ? 'CRÍTICO' : 'LENTO' }}
+             </span>
+          </div>
+        </ng-container>
+
+        <!-- Process Mining Live Heatmap Badge -->
+        <ng-container *ngIf="getHeatmapForNode(act.id) as hm">
+          <div class="absolute -bottom-3 left-3 px-2 py-0.5 rounded-full text-[9px] font-black text-white shadow-lg z-20 flex items-center gap-1 border border-white/20"
+               [ngClass]="{
+                 'bg-red-600 animate-pulse': hm.level === 'CRITICAL',
+                 'bg-orange-500': hm.level === 'HIGH',
+                 'bg-amber-500': hm.level === 'MEDIUM',
+                 'bg-emerald-600': hm.level === 'LOW'
+               }">
+            <span class="inline-flex items-center gap-1">
+              <span class="material-symbols-outlined text-[11px]">local_fire_department</span>
+              {{ hm.heatScore }}% · {{ hm.waitingCount }} cola · {{ hm.avgMinutes }}m
+            </span>
           </div>
         </ng-container>
         
@@ -123,6 +142,8 @@
               <path *ngIf="act.tipo==='DECISION'" d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0L12 14l-2.6 2.6a2 2 0 0 1-2.8 0L2 12l4.6-4.6a2 2 0 0 1 2.8 0L12 10l2.6-2.6a2 2 0 0 1 2.8 0Z"/>
               <path *ngIf="act.tipo==='FORK'" d="M7 7l10 10M17 7l-5 5"/>
               <path *ngIf="act.tipo==='JOIN'" d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path *ngIf="act.tipo==='JOIN'" d="M21 3v5h-5"/>
+              <path *ngIf="act.tipo==='WEBHOOK'" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path *ngIf="act.tipo==='WEBHOOK'" d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+              <path *ngIf="act.tipo==='AGENTE_IA'" d="M12 8V4H8"/><rect *ngIf="act.tipo==='AGENTE_IA'" width="16" height="12" x="4" y="8" rx="2"/>
             </svg>
           </div>
           <div class="min-w-0 flex-1">

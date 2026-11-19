@@ -10,6 +10,8 @@ import com.bpm.inteligente.exception.BusinessRuleException;
 import com.bpm.inteligente.repository.*;
 import com.bpm.inteligente.service.PoliticaNegocioService;
 import com.bpm.inteligente.service.AuditService;
+import com.bpm.inteligente.service.S3KeyBuilderService;
+import com.bpm.inteligente.service.S3StorageService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,6 +20,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
@@ -38,6 +41,8 @@ public class DocumentoBorradorController {
     private final RegistroActividadRepository registroRepo;
     private final AuditService auditService;
     private final AuditLogRepository auditLogRepository;
+    private final S3StorageService s3StorageService;
+    private final S3KeyBuilderService s3KeyBuilder;
 
     @Data
     public static class GuardarBorradorDTO {
@@ -47,7 +52,7 @@ public class DocumentoBorradorController {
     }
 
     @GetMapping("/tramite/{tramiteId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO', 'CLIENTE')")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR', 'CLIENTE')")
     public ResponseEntity<DocumentoBorrador> getOrCreateDraft(@PathVariable String tramiteId) {
         String userId = TenantContext.getCurrentUserId();
         if (userId == null) {
@@ -117,7 +122,7 @@ public class DocumentoBorradorController {
     }
 
     @PutMapping("/tramite/{tramiteId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO')")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
     public ResponseEntity<DocumentoBorrador> saveDraft(
             @PathVariable String tramiteId,
             @RequestBody GuardarBorradorDTO body) {
@@ -170,6 +175,14 @@ public class DocumentoBorradorController {
 
         DocumentoBorrador saved = repository.save(borrador);
         log.info("Guardado borrador colaborativo para trámite ID: {} por {}", tramiteId, usuario.getEmail());
+
+        if (saved.getContenidoHtml() != null && !saved.getContenidoHtml().isBlank()) {
+            String draftBaseName = (saved.getNombre() != null && !saved.getNombre().isBlank())
+                    ? saved.getNombre().replaceAll("[\\\\/:*?\"<>|\\s]+", "_")
+                    : "Borrador_" + tramiteId;
+            String backupS3Key = s3KeyBuilder.buildKey(tramite, "borrador_" + draftBaseName + ".html");
+            s3StorageService.uploadFile(backupS3Key, saved.getContenidoHtml().getBytes(StandardCharsets.UTF_8), "text/html; charset=UTF-8");
+        }
 
         auditService.registrar(
                 tramite.getTenantId(),
@@ -227,7 +240,7 @@ public class DocumentoBorradorController {
     }
 
     @GetMapping("/tramite/{tramiteId}/auditoria")
-    @PreAuthorize("hasAnyRole('ADMIN', 'FUNCIONARIO', 'CLIENTE')")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR', 'CLIENTE')")
     public ResponseEntity<List<AuditLog>> getAuditLogs(@PathVariable String tramiteId) {
         String userId = TenantContext.getCurrentUserId();
         if (userId == null) {
