@@ -13,7 +13,8 @@ COPY --from=build /app/dist/bpm-frontend/browser /usr/share/nginx/html
 # Copy custom nginx configuration
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-RUN sed -i 's|/var/run/nginx.pid|/tmp/nginx.pid|g; /^user /d' /etc/nginx/nginx.conf \
+RUN sed -E -i 's|^pid[[:space:]]+.*|pid /tmp/nginx.pid;|g; /^user /d' /etc/nginx/nginx.conf \
+    && (grep -q '^pid ' /etc/nginx/nginx.conf || sed -i '1i pid /tmp/nginx.pid;' /etc/nginx/nginx.conf) \
     && chown -R nginx:nginx /usr/share/nginx/html /var/cache/nginx /var/log/nginx /etc/nginx/conf.d
 
 USER nginx
