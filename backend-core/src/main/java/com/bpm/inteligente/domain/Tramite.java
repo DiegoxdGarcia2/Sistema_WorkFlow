@@ -18,6 +18,8 @@ import java.time.Instant;
 @AllArgsConstructor
 @Document(collection = "tramites")
 @CompoundIndex(name = "idx_tenant_estado", def = "{'tenantId': 1, 'estado': 1}")
+@CompoundIndex(name = "idx_tramite_tenant_pol_estado", def = "{'tenantId': 1, 'politicaId': 1, 'estado': 1}")
+@CompoundIndex(name = "idx_tramite_tenant_actualizado", def = "{'tenantId': 1, 'actualizadoEn': -1}")
 public class Tramite {
 
     @Id
@@ -34,6 +36,12 @@ public class Tramite {
 
     @Indexed(unique = true, sparse = true)
     private String codigoSeguimiento;
+
+    @Indexed(unique = true, sparse = true)
+    private String offlineId;
+
+    @Builder.Default
+    private boolean slaBreached = false;
 
     @Indexed
     private String clienteId;

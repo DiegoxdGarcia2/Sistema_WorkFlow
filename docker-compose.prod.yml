@@ -5,11 +5,19 @@ services:
     image: redis:alpine
     container_name: bpm-redis-prod
     restart: always
-    ports:
-      - "6379:6379"
+    expose:
+      - "6379"
+    env_file:
+      - ./backend-core/.env
     volumes:
       - redis_data_prod:/data
-    command: redis-server --appendonly yes
+    command: ["sh", "-c", "redis-server --appendonly yes --requirepass \"$${REDIS_PASSWORD:?REDIS_PASSWORD must be set}\""]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   backend-core:
     build:
@@ -22,17 +30,27 @@ services:
     env_file:
       - ./backend-core/.env
     environment:
+      - SPRING_PROFILES_ACTIVE=prod
       - REDIS_HOST=redis
       - REDIS_PORT=6379
-      - CORS_ALLOWED_ORIGIN=*
+      - CORS_ALLOWED_ORIGIN=${CORS_ALLOWED_ORIGIN:-http://localhost}
       - ONLYOFFICE_ENABLED=true
       - ONLYOFFICE_SERVER_URL=${ONLYOFFICE_SERVER_URL:-}
-      - ONLYOFFICE_JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}
+      - ONLYOFFICE_JWT_SECRET=${ONLYOFFICE_JWT_SECRET:?set ONLYOFFICE_JWT_SECRET}
       - ONLYOFFICE_INTERNAL_BACKEND_URL=http://backend-core:8080
       - ONLYOFFICE_INTERNAL_SERVER_URL=http://onlyoffice:80
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/actuator/health/liveness"]
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
+      retries: 3
     depends_on:
-      - redis
-      - onlyoffice
+      redis:
+        condition: service_healthy
+      onlyoffice:
+        condition: service_started
 
   onlyoffice:
     image: onlyoffice/documentserver:latest
@@ -42,13 +60,20 @@ services:
       - "8081:80"
     environment:
       - JWT_ENABLED=true
-      - JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}
+      - JWT_SECRET=${ONLYOFFICE_JWT_SECRET:?set ONLYOFFICE_JWT_SECRET}
       - JWT_HEADER=Authorization
       - ALLOW_PRIVATE_IP_ADDRESS=true
-      - ALLOW_META_IP_ADDRESS=true
+      - ALLOW_META_IP_ADDRESS=false
     volumes:
       - onlyoffice_data_prod:/var/www/onlyoffice/Data
       - onlyoffice_logs_prod:/var/log/onlyoffice
+    mem_limit: 2048m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthcheck || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
 
   ai-microservice:
     build:
@@ -56,10 +81,19 @@ services:
       dockerfile: Dockerfile
     container_name: bpm-ai-microservice-prod
     restart: always
-    ports:
-      - "8000:8000"
+    expose:
+      - "8000"
     env_file:
       - ./ai-microservice/.env
+    environment:
+      - ENVIRONMENT=prod
+    mem_limit: 1024m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
 
   bpm-frontend:
     build:
@@ -68,16 +102,26 @@ services:
     container_name: bpm-frontend-prod
     restart: always
     ports:
-      - "80:80"
+      - "80:8080"
     environment:
-      - PORT=80
+      - PORT=8080
       - BACKEND_URL=http://backend-core:8080
       - AI_SERVICE_URL=http://ai-microservice:8000
       - ONLYOFFICE_URL=http://onlyoffice:80
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     depends_on:
-      - backend-core
-      - ai-microservice
-      - onlyoffice
+      backend-core:
+        condition: service_healthy
+      ai-microservice:
+        condition: service_healthy
+      onlyoffice:
+        condition: service_started
 
 volumes:
   redis_data_prod:

@@ -1,6 +1,10 @@
 .gcloudignore
 .git
 .gitignore
+.env
+.env.*
+proxy.conf.json
+*.pem
 node_modules/
 dist/
 .angular/

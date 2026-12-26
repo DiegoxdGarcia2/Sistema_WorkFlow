@@ -15,6 +15,8 @@ import com.bpm.inteligente.repository.AuditLogRepository;
 import com.bpm.inteligente.util.FileMediaUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +48,16 @@ public class DocumentoService {
     private final AuditLogRepository auditLogRepo;
     private final RestTemplate restTemplate = new RestTemplate();
 
+    @Autowired(required = false)
+    private SubscriptionQuotaService quotaService;
+
+    @Autowired(required = false)
+    private OnlyOfficeService onlyOfficeService;
+
+    @Autowired(required = false)
+    @Qualifier("aiRestTemplate")
+    private RestTemplate aiRestTemplate;
+
     @Value("${ai.microservice.url:http://localhost:8000}")
     private String aiMicroserviceUrl;
 
@@ -68,6 +80,10 @@ public class DocumentoService {
 
         // 1. Validar el aislamiento multi-tenant
         validarMultiTenant(tramite, usuario);
+
+        if (quotaService != null && contenido != null) {
+            quotaService.validarSubidaStorage(tramite.getTenantId(), contenido.length);
+        }
 
         // 2. Validar acceso dinámico por "Calles"
         validarAccesoCalleActiva(tramite, usuario);
@@ -136,6 +152,9 @@ public class DocumentoService {
 
         if (!permissionService.hasPermission(documento, usuario, "WRITE")) {
             throw new BusinessRuleException("No autorizado: No tienes permisos de escritura sobre este documento.");
+        }
+        if (quotaService != null && contenido != null) {
+            quotaService.validarSubidaStorage(documento.getTenantId(), contenido.length);
         }
         if (tramite != null) {
             validarAccesoCalleActiva(tramite, usuario);
@@ -447,6 +466,10 @@ public class DocumentoService {
         Tramite tramite = tramiteRepo.findById(tramiteId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tramite", "id", tramiteId));
 
+        if (usuario != null) {
+            validarMultiTenant(tramite, usuario);
+        }
+
         java.util.Optional<DocumentoBorrador> borradorOpt = borradorRepo.findByTramiteId(tramiteId);
         if (borradorOpt.isEmpty()) {
             log.info("No se encontró borrador para el trámite {}, omitiendo compilación.", tramiteId);
@@ -460,6 +483,16 @@ public class DocumentoService {
                     .filter(d -> d.getNombreOriginal().endsWith(".pdf"))
                     .findFirst()
                     .orElse(null);
+        }
+
+        // 0. Si el borrador fue editado en ONLYOFFICE más recientemente, sincronizar .docx -> HTML antes de compilar PDF
+        if (onlyOfficeService != null) {
+            try {
+                onlyOfficeService.syncOfficeDraftToBorradorHtml(tramiteId);
+                borrador = borradorRepo.findByTramiteId(tramiteId).orElse(borrador);
+            } catch (Exception syncEx) {
+                log.debug("Sincronización ONLYOFFICE previa a PDF omitida: {}", syncEx.getMessage());
+            }
         }
 
         // 1. Bloquear borrador de forma persistente
@@ -521,7 +554,8 @@ public class DocumentoService {
             headers.set("X-API-Secret", aiApiSecret);
             org.springframework.http.HttpEntity<Map<String, Object>> entity = new org.springframework.http.HttpEntity<>(requestBody, headers);
 
-            pdfBytes = restTemplate.postForObject(url, entity, byte[].class);
+            RestTemplate client = aiRestTemplate != null ? aiRestTemplate : restTemplate;
+            pdfBytes = client.postForObject(url, entity, byte[].class);
             if (pdfBytes == null || pdfBytes.length == 0) {
                 throw new BusinessRuleException("El microservicio WeasyPrint retornó un PDF vacío.");
             }

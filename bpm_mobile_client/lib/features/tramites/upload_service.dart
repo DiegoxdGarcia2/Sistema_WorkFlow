@@ -85,13 +85,13 @@ class UploadService {
         ),
         'requisitos_esperados': requisitoEsperado,
       });
-      final aiDio = Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 25),
-        receiveTimeout: const Duration(seconds: 45),
-      ));
-      final resp = await aiDio.post(
+      final resp = await _dio.post(
         '${AppConfig.aiServiceUrl}/vision/verify-document',
         data: formData,
+        options: Options(
+          sendTimeout: const Duration(seconds: 25),
+          receiveTimeout: const Duration(seconds: 45),
+        ),
       );
       if (resp.statusCode == 200 && resp.data is Map<String, dynamic>) {
         return resp.data as Map<String, dynamic>;

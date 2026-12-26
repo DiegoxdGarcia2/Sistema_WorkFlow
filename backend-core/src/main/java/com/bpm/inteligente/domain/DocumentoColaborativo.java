@@ -22,6 +22,11 @@ public class DocumentoColaborativo {
     private String id;
 
     @Indexed
+    private String tenantId;
+
+    private String onlyOfficeDocId;
+
+    @Indexed
     private String politicaNombre;
 
     @Indexed

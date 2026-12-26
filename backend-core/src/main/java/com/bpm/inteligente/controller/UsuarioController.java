@@ -2,15 +2,22 @@ package com.bpm.inteligente.controller;
 
 import com.bpm.inteligente.config.TenantContext;
 import com.bpm.inteligente.domain.Usuario;
+import com.bpm.inteligente.domain.enums.RolUsuario;
 import com.bpm.inteligente.dto.CrearUsuarioRequest;
 import com.bpm.inteligente.dto.EditarUsuarioRequest;
 import com.bpm.inteligente.exception.BusinessRuleException;
 import com.bpm.inteligente.exception.ResourceNotFoundException;
 import com.bpm.inteligente.repository.UsuarioRepository;
+import com.bpm.inteligente.security.TenantAccessGuard;
 import com.bpm.inteligente.service.AuditService;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
@@ -31,29 +38,62 @@ public class UsuarioController {
     private final com.bpm.inteligente.service.EmailNotificationService emailService;
     private final com.bpm.inteligente.service.NotificationService notificationService;
 
+    @Autowired(required = false)
+    private TenantAccessGuard tenantAccessGuard;
+
     @GetMapping("/tenant/{tenantId}")
-    public List<Usuario> listarPorTenant(@PathVariable String tenantId) {
-        return usuarioRepo.findByTenantId(tenantId);
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
+    public List<Usuario> listarPorTenant(
+            @PathVariable String tenantId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            HttpServletResponse response) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
+        List<Usuario> all = usuarioRepo.findByTenantId(tenantId);
+        if (page != null || size != null) {
+            int p = Math.max(0, page != null ? page : 0);
+            int s = Math.max(1, Math.min(200, size != null ? size : 50));
+            int total = all.size();
+            int from = Math.min(p * s, total);
+            int to = Math.min(from + s, total);
+            if (response != null) {
+                response.setHeader("X-Total-Count", String.valueOf(total));
+                response.setHeader("X-Total-Pages", String.valueOf((int) Math.ceil(total / (double) s)));
+            }
+            return all.subList(from, to);
+        }
+        return all;
     }
 
     @GetMapping("/tenant/{tenantId}/rol/{rol}")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
     public List<Usuario> listarPorTenantYRol(@PathVariable String tenantId, @PathVariable String rol) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
         return usuarioRepo.findByTenantId(tenantId).stream()
                 .filter(u -> u.getRol().name().equalsIgnoreCase(rol))
                 .toList();
     }
 
     @GetMapping("/{id}")
-    public Usuario buscarPorId(@PathVariable String id) {
-        return usuarioRepo.findById(id)
+    @PreAuthorize("isAuthenticated()")
+    public Usuario buscarPorId(@PathVariable String id, @AuthenticationPrincipal Usuario caller) {
+        Usuario target = usuarioRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado: " + id));
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(target.getTenantId());
+        if (caller != null && caller.getRol() == RolUsuario.CLIENTE && !caller.getId().equals(id)) {
+            throw new AccessDeniedException("No tiene permiso para consultar otro usuario.");
+        }
+        return target;
     }
 
     @PostMapping("/tenant/{tenantId}")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     @ResponseStatus(HttpStatus.CREATED)
     public Usuario crearUsuario(@PathVariable String tenantId,
                                 @Valid @RequestBody CrearUsuarioRequest req,
-                                @RequestHeader(value = "X-User-Id", required = false) String adminId) {
+                                @AuthenticationPrincipal Usuario caller) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
+        String adminId = caller != null ? caller.getId() : TenantContext.getCurrentUserId();
         if (usuarioRepo.existsByEmail(req.getEmail())) {
             throw new BusinessRuleException("El email '" + req.getEmail() + "' ya está registrado.");
         }
@@ -86,16 +126,14 @@ public class UsuarioController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public Usuario editarUsuario(@PathVariable String id,
                                  @Valid @RequestBody EditarUsuarioRequest req,
-                                 @RequestHeader(value = "X-User-Id", required = false) String adminId,
-                                 @RequestHeader(value = "X-Tenant-Id", required = false) String tenantId) {
+                                 @AuthenticationPrincipal Usuario caller) {
         Usuario user = usuarioRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado: " + id));
-
-        if (tenantId != null && !user.getTenantId().equals(tenantId)) {
-            throw new BusinessRuleException("No tiene permiso para editar usuarios de otro tenant.");
-        }
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(user.getTenantId());
+        String adminId = caller != null ? caller.getId() : TenantContext.getCurrentUserId();
 
         if (req.getNombre() != null) user.setNombre(req.getNombre());
         if (req.getApellido() != null) user.setApellido(req.getApellido());
@@ -123,10 +161,13 @@ public class UsuarioController {
     }
 
     @PatchMapping("/{id}/toggle-activo")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public Usuario toggleActivo(@PathVariable String id,
-                                @RequestHeader(value = "X-User-Id", required = false) String adminId) {
+                                @AuthenticationPrincipal Usuario caller) {
         Usuario user = usuarioRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado: " + id));
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(user.getTenantId());
+        String adminId = caller != null ? caller.getId() : TenantContext.getCurrentUserId();
         user.setActivo(!user.isActivo());
         user.setActualizadoEn(Instant.now());
         Usuario guardado = usuarioRepo.save(user);
@@ -139,20 +180,33 @@ public class UsuarioController {
     }
 
     @PutMapping("/{id}/fcm-token")
-    public void registrarFcmToken(@PathVariable String id, @RequestBody java.util.Map<String, String> payload) {
+    @PreAuthorize("isAuthenticated()")
+    public void registrarFcmToken(@PathVariable String id,
+                                  @RequestBody java.util.Map<String, String> payload,
+                                  @AuthenticationPrincipal Usuario caller) {
         Usuario user = usuarioRepo.findById(id)
                 .orElseThrow(() -> new com.bpm.inteligente.exception.ResourceNotFoundException("Usuario no encontrado: " + id));
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(user.getTenantId());
+        if (caller != null && caller.getRol() != RolUsuario.ADMINISTRADOR && !caller.getId().equals(id)) {
+            throw new AccessDeniedException("Solo puedes actualizar tu propio token FCM.");
+        }
         String token = payload.get("token");
         user.setFcmToken(token);
         usuarioRepo.save(user);
     }
 
     @PostMapping("/{id}/test-push")
+    @PreAuthorize("isAuthenticated()")
     public java.util.Map<String, Object> simularNotificacionPush(
             @PathVariable String id,
-            @RequestBody(required = false) java.util.Map<String, Object> payload) {
+            @RequestBody(required = false) java.util.Map<String, Object> payload,
+            @AuthenticationPrincipal Usuario caller) {
         Usuario user = usuarioRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado: " + id));
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(user.getTenantId());
+        if (caller != null && caller.getRol() != RolUsuario.ADMINISTRADOR && !caller.getId().equals(id)) {
+            throw new AccessDeniedException("No tiene permiso para simular push en otro usuario.");
+        }
 
         java.util.Map<String, Object> body = payload != null ? payload : java.util.Map.of();
         String tipo = body.get("type") != null ? body.get("type").toString() : "TRAMITE_PASO_ACTUALIZADO";

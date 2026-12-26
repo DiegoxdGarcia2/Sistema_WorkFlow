@@ -4,13 +4,29 @@ import json
 import logging
 import re
 from typing import Optional
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app.core.config import groq_client, GROQ_MODEL, ACTIVE_PROVIDER
 
 router = APIRouter()
 log = logging.getLogger(__name__)
+
+MAX_VISION_UPLOAD_BYTES = 15 * 1024 * 1024
+ALLOWED_VISION_EXTENSIONS = {"png", "jpg", "jpeg", "webp", "gif", "pdf"}
+
+
+def _validate_vision_upload(file_bytes: bytes, filename: str, content_type: str) -> None:
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="El archivo adjunto está vacío.")
+    if len(file_bytes) > MAX_VISION_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="El archivo supera el límite máximo permitido de 15 MB.")
+    ext = (filename or "").lower().rsplit(".", 1)[-1] if "." in (filename or "") else ""
+    if ext and ext not in ALLOWED_VISION_EXTENSIONS:
+        raise HTTPException(status_code=400, detail=f"Extensión '{ext}' no permitida en Vision IDP.")
+    ct = (content_type or "").lower()
+    if "svg" in ct or "html" in ct:
+        raise HTTPException(status_code=400, detail="Tipo de contenido no permitido en Vision IDP.")
 
 
 def _extract_pdf_text(file_bytes: bytes) -> str:
@@ -139,6 +155,7 @@ async def verify_document_upload(
     content = await file.read()
     filename = file.filename or "documento"
     content_type = file.content_type or "application/octet-stream"
+    _validate_vision_upload(content, filename, content_type)
 
     prompt = (
         f"Eres un auditor documental IDP. Analiza este documento frente al requisito esperado: '{requisitos_esperados}'. "
@@ -171,6 +188,7 @@ class VerifyDocumentJsonRequest(BaseModel):
 async def verify_document_json(req: VerifyDocumentJsonRequest):
     raw_b64 = req.contenidoBase64.split(",", 1)[-1]
     content = base64.b64decode(raw_b64) if raw_b64 else b""
+    _validate_vision_upload(content, req.nombreArchivo, req.contentType)
     prompt = (
         f"Audita el documento '{req.nombreArchivo}' frente al requisito '{req.requisitosEsperados}'. "
         f"Extrae campos '{req.camposEsperados}'. Devuelve SOLO JSON: "
@@ -190,6 +208,7 @@ async def damage_assessment(
     content = await file.read()
     filename = file.filename or "evidencia.jpg"
     content_type = file.content_type or "image/jpeg"
+    _validate_vision_upload(content, filename, content_type)
 
     prompt = (
         "Eres un perito técnico de inspecciones y siniestros. Analiza la fotografía de evidencia adjunta "

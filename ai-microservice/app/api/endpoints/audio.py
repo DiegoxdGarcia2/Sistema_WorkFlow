@@ -1,4 +1,5 @@
 import json
+import re
 import httpx
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
@@ -15,6 +16,25 @@ from app.core.config import (
 from app.schemas import VoiceRouterResponse
 
 router = APIRouter()
+
+MAX_AUDIO_BYTES = 15 * 1024 * 1024
+_VOICE_ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
+_MAX_TTS_CHARS = 4000
+
+
+async def _read_audio_with_limit(file: UploadFile, max_bytes: int = MAX_AUDIO_BYTES) -> bytes:
+    """Lee un archivo de audio en bloques aplicando el límite máximo permitido (HTTP 413 si excede)."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail="Archivo de audio excede el límite de 15 MB.")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _transcribe_audio(file_name: str, file_content: bytes, prompt: str, language: str = "es") -> str:
@@ -38,16 +58,21 @@ async def text_to_speech(text: str, voice_id: Optional[str] = None):
     Convierte texto a voz usando ElevenLabs. Si ElevenLabs falla (por restricciones de IP en Cloud Run),
     realiza un fallback automático a edge-tts para mantener calidad premium sin costo.
     """
+    if voice_id is not None and not _VOICE_ID_RE.match(voice_id):
+        raise HTTPException(status_code=400, detail="voice_id inválido.")
     final_voice_id = voice_id or ELEVENLABS_VOICE_ID
+    if not _VOICE_ID_RE.match(final_voice_id or ""):
+        raise HTTPException(status_code=400, detail="voice_id inválido.")
+    text = (text or "")[:_MAX_TTS_CHARS]
     
     if ELEVENLABS_API_KEY and ELEVENLABS_API_KEY != "your_key_here":
         try:
-            resp = httpx.post(
-                f"https://api.elevenlabs.io/v1/text-to-speech/{final_voice_id}",
-                headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
-                json={"text": text, "model_id": "eleven_multilingual_v2"},
-                timeout=30.0,
-            )
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.post(
+                    f"https://api.elevenlabs.io/v1/text-to-speech/{final_voice_id}",
+                    headers={"xi-api-key": ELEVENLABS_API_KEY, "Content-Type": "application/json"},
+                    json={"text": text, "model_id": "eleven_multilingual_v2"},
+                )
             if resp.status_code == 200 and resp.content:
                 return StreamingResponse(iter([resp.content]), media_type="audio/mpeg")
             import logging
@@ -79,12 +104,12 @@ async def speech_to_text(file: UploadFile = File(...)):
     """
     Recibe un archivo de audio (ej. webm) y lo transcribe usando ElevenLabs STT o Groq Whisper.
     """
-    if not ELEVENLABS_API_KEY and not raw_groq_client:
-        raise HTTPException(status_code=400, detail="Proveedor STT no configurado.")
-
     try:
         file_name = file.filename or "audio.webm"
-        file_content = await file.read()
+        file_content = await _read_audio_with_limit(file)
+
+        if not ELEVENLABS_API_KEY and not raw_groq_client:
+            raise HTTPException(status_code=400, detail="Proveedor STT no configurado.")
 
         transcription = _transcribe_audio(
             file_name=file_name,
@@ -93,24 +118,54 @@ async def speech_to_text(file: UploadFile = File(...)):
             language="es",
         )
         return {"text": transcription}
+    except HTTPException:
+        raise
     except Exception as e:
         import logging
         logging.error("Error en STT Whisper: %s", str(e))
         raise HTTPException(status_code=500, detail=f"Error al procesar audio: {str(e)}")
 
 
+def _load_dynamic_policy_catalog(tenant_id: Optional[str]) -> list[dict]:
+    """Carga catálogo vivo de políticas activas desde MongoDB aislado por tenant."""
+    try:
+        from database import get_db
+        db = get_db()
+        if db is not None:
+            query: dict = {"estaActiva": True}
+            if tenant_id:
+                query["tenantId"] = tenant_id
+            docs = list(db["politicas_negocio"].find(query, {"_id": 1, "nombre": 1, "descripcion": 1}).limit(50))
+            if docs:
+                return [
+                    {
+                        "id": str(d.get("_id")),
+                        "nombre": d.get("nombre") or "Trámite",
+                        "desc": d.get("descripcion") or "Flujo corporativo BPM",
+                    }
+                    for d in docs
+                ]
+    except Exception:
+        pass
+    return []
+
+
 @router.post("/mobile/voice-router", response_model=VoiceRouterResponse)
-async def mobile_voice_router(file: UploadFile = File(...)):
+async def mobile_voice_router(
+    file: UploadFile = File(...),
+    tenant_id: Optional[str] = Form(None),
+    tenantId: Optional[str] = Form(None),
+):
     """
-    Recibe un audio del celular, transcribe con Whisper (Groq)
-    y usa Llama 3 para inferir el 'politicaId' más adecuado del catálogo.
+    Recibe un audio del celular, transcribe con Whisper/ElevenLabs
+    y usa el catálogo real de políticas activas en MongoDB para inferir el 'politicaId'.
     """
     if not groq_client:
         raise HTTPException(status_code=400, detail="Groq no configurado.")
-    
+
     try:
         file_name = file.filename or "voice_query.m4a"
-        file_content = await file.read()
+        file_content = await _read_audio_with_limit(file)
 
         transcription = _transcribe_audio(
             file_name=file_name,
@@ -118,12 +173,11 @@ async def mobile_voice_router(file: UploadFile = File(...)):
             prompt="Transcribe el siguiente audio de un cliente de la cooperativa en español latino.",
             language="es",
         )
-        
-        catalogo_politicas = [
-            {"id": "POL-100", "nombre": "Mantenimiento Urgente", "desc": "Cortocircuitos, chispas, postes caídos o sin luz."},
-            {"id": "POL-200", "nombre": "Instalación de Nuevo Medidor", "desc": "Clientes que desean conexión nueva."},
-            {"id": "POL-300", "nombre": "Reclamo de Facturación", "desc": "Facturas elevadas, lectura errónea o dudas de cobro."}
-        ]
+
+        effective_tenant = tenant_id or tenantId
+        catalogo_politicas = _load_dynamic_policy_catalog(effective_tenant)
+        if not catalogo_politicas:
+            raise HTTPException(status_code=404, detail="No hay políticas activas disponibles para enrutar en este tenant.")
         
         system_prompt = f"""Eres el cerebro enrutador del sistema BPM Inteligente.
 Analiza la siguiente transcripción de un cliente e infiere la intención.
@@ -153,6 +207,8 @@ Si no tiene sentido con ninguna, usa "politicaId": "UNKNOWN".
             confianza=float(result.get("confianza", 0.5))
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
         import logging
         logging.error("Error NLP Voice Router: %s", str(e))
@@ -169,12 +225,12 @@ async def voice_fill_form(
     Recibe un audio de dictado de voz, lo transcribe usando Whisper,
     y usa Groq NLP para extraer estructuradamente la información de los campos del formulario.
     """
-    if not groq_client:
-        raise HTTPException(status_code=400, detail="Groq no configurado.")
-    
     try:
         file_name = file.filename or "form_voice.webm"
-        file_content = await file.read()
+        file_content = await _read_audio_with_limit(file)
+
+        if not groq_client:
+            raise HTTPException(status_code=400, detail="Groq no configurado.")
         
         transcription = ""
         try:
@@ -235,6 +291,8 @@ Reglas de extracción:
             "values": extracted_values
         }
         
+    except HTTPException:
+        raise
     except Exception as e:
         import logging
         logging.error("Error en voice-fill: %s", str(e))

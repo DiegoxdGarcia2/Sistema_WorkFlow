@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, HostListener, ChangeDetectorRef, ViewChild } from '@angular/core';
+import { Component, OnInit, OnDestroy, HostListener, ChangeDetectorRef, ViewChild, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -16,6 +16,8 @@ import { AiAssistantService, AiAction, AiResponse } from '../../services/ai-assi
 import { effect, signal, untracked } from '@angular/core';
 import { DesignerCanvasComponent } from './components/designer-canvas.component';
 import { PropertiesSidebarComponent } from './components/properties-sidebar.component';
+import { DesignerAiChatComponent } from './components/designer-ai-chat.component';
+import { ConfirmDialogService } from '../../services/confirm-dialog.service';
 
 export interface FormField {
   key: string;
@@ -34,12 +36,13 @@ export interface FormField {
 @Component({
   selector: 'app-designer',
   standalone: true,
-  imports: [CommonModule, FormsModule, FormBuilderComponent, DesignerCanvasComponent, PropertiesSidebarComponent],
+  imports: [CommonModule, FormsModule, FormBuilderComponent, DesignerCanvasComponent, PropertiesSidebarComponent, DesignerAiChatComponent],
   templateUrl: './designer.component.html',
   styleUrls: ['./designer.component.css'],
 })
 export class DesignerComponent implements OnInit, OnDestroy {
   @ViewChild(DesignerCanvasComponent) canvas!: DesignerCanvasComponent;
+  private readonly confirmDialog = inject(ConfirmDialogService);
 
   // ── Constants ──
   readonly LW = 270;   // lane width
@@ -956,9 +959,17 @@ export class DesignerComponent implements OnInit, OnDestroy {
         this.activeSimNodes = this.activeSimNodes.filter(id => id !== nodeId);
         // Auto-stop after a small delay if no nodes left
         if (this.activeSimNodes.length === 0) {
-          setTimeout(() => {
-            if (confirm('Simulación terminada con éxito. ¿Deseas salir?')) {
+          setTimeout(async () => {
+            const exit = await this.confirmDialog.confirm({
+              title: 'Simulación completada',
+              message: 'Simulación terminada con éxito. ¿Deseas salir del modo simulación?',
+              tone: 'info',
+              confirmLabel: 'Salir',
+              cancelLabel: 'Continuar'
+            });
+            if (exit) {
               this.stopSimulation();
+              this.cdr.markForCheck();
             }
           }, 800);
         }
@@ -1108,11 +1119,11 @@ export class DesignerComponent implements OnInit, OnDestroy {
         // Ejecutar las acciones
         if (res.acciones && res.acciones.length > 0) {
           console.log('[AiAssistant] Ejecutando acciones:', res.acciones);
+          // Guardar en el historial ANTES de aplicar todas las acciones de la IA
+          this.pushHistorial();
           for (const acc of res.acciones) {
             this.ejecutarAccionAi(acc);
           }
-          // Guardar en el historial DESPUÉS de aplicar todas las acciones de la IA
-          this.pushHistorial();
 
           this.generateLayout();
           this.triggerAutoSave();
@@ -1127,6 +1138,93 @@ export class DesignerComponent implements OnInit, OnDestroy {
     });
   }
 
+  buildAiContextSnapshot = () => {
+    if (!this.sel) return {};
+    const todasActividades = this.getAllActividades();
+    return {
+      nodos: this.sel.calles.flatMap((c: any) =>
+        c.actividades.map((a: any) => ({ id: a.id, nombre: a.nombre, tipo: a.tipo, calleNombre: c.nombre }))
+      ),
+      conexiones: this.sel.transiciones.map((c: any) => {
+        const o = todasActividades.find((n: any) => n.id === c.origenId);
+        const d = todasActividades.find((n: any) => n.id === c.destinoId);
+        return { origen: o ? o.nombre : c.origenId, destino: d ? d.nombre : c.destinoId };
+      }),
+      calles: this.sel.calles.map((c: any) => ({ id: c.id, nombre: c.nombre })),
+    };
+  };
+
+  aplicarAccionesConversacionales(acciones: AiAction[]) {
+    if (!this.sel || !acciones || acciones.length === 0) return;
+    this.pushHistorial();
+    for (const acc of acciones) {
+      this.ejecutarAccionAi(acc);
+    }
+    this.generateLayout();
+    this.triggerAutoSave();
+    this.broadcastPolicyState();
+    this.cdr.markForCheck();
+  }
+
+  private normalizeMatchText(s: any): string {
+    return String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  }
+
+  private findCalleByMatch(sel: PoliticaDTO, rawQuery: any): number {
+    const qRaw = String(rawQuery || '').trim();
+    if (!qRaw || !sel.calles?.length) return -1;
+    // Nivel 1: ID exacto
+    let idx = sel.calles.findIndex(c => c.id === qRaw);
+    if (idx >= 0) return idx;
+    // Nivel 2: Nombre exacto trimmed
+    idx = sel.calles.findIndex(c => (c.nombre || '').trim() === qRaw);
+    if (idx >= 0) return idx;
+    // Nivel 3: Normalizado sin tildes ni mayúsculas
+    const qNorm = this.normalizeMatchText(qRaw);
+    idx = sel.calles.findIndex(c => this.normalizeMatchText(c.nombre) === qNorm);
+    if (idx >= 0) return idx;
+    // Nivel 4: Coincidencia difusa por subcadena
+    return sel.calles.findIndex(c => {
+      const n = this.normalizeMatchText(c.nombre);
+      return n.includes(qNorm) || qNorm.includes(n);
+    });
+  }
+
+  private findActividadByMatch(sel: PoliticaDTO, rawQuery: any): { calleIdx: number; actIdx: number; act: Actividad } | null {
+    const qRaw = String(rawQuery || '').trim();
+    if (!qRaw || !sel.calles?.length) return null;
+    const qNorm = this.normalizeMatchText(qRaw);
+
+    // Nivel 1: ID exacto
+    for (let ci = 0; ci < sel.calles.length; ci++) {
+      const ai = sel.calles[ci].actividades.findIndex(a => a.id === qRaw);
+      if (ai >= 0) return { calleIdx: ci, actIdx: ai, act: sel.calles[ci].actividades[ai] };
+    }
+    // Nivel 2: Nombre exacto
+    for (let ci = 0; ci < sel.calles.length; ci++) {
+      const ai = sel.calles[ci].actividades.findIndex(a => (a.nombre || '').trim() === qRaw);
+      if (ai >= 0) return { calleIdx: ci, actIdx: ai, act: sel.calles[ci].actividades[ai] };
+    }
+    // Nivel 3: Normalizado sin tildes ni mayúsculas
+    for (let ci = 0; ci < sel.calles.length; ci++) {
+      const ai = sel.calles[ci].actividades.findIndex(a => this.normalizeMatchText(a.nombre) === qNorm);
+      if (ai >= 0) return { calleIdx: ci, actIdx: ai, act: sel.calles[ci].actividades[ai] };
+    }
+    // Nivel 4: Fuzzy subcadena / tokens
+    for (let ci = 0; ci < sel.calles.length; ci++) {
+      const ai = sel.calles[ci].actividades.findIndex(a => {
+        const n = this.normalizeMatchText(a.nombre);
+        return n.includes(qNorm) || qNorm.includes(n);
+      });
+      if (ai >= 0) return { calleIdx: ci, actIdx: ai, act: sel.calles[ci].actividades[ai] };
+    }
+    return null;
+  }
+
   private ejecutarAccionAi(acc: AiAction) {
     const sel = this.sel;
     if (!sel) return;
@@ -1137,6 +1235,8 @@ export class DesignerComponent implements OnInit, OnDestroy {
           break;
         }
         case 'CREAR_CALLE': {
+          const existing = this.findCalleByMatch(sel, acc.params.nombre);
+          if (existing >= 0) break;
           sel.calles.push({
             id: crypto.randomUUID(),
             nombre: acc.params.nombre || 'Nueva Calle',
@@ -1150,7 +1250,7 @@ export class DesignerComponent implements OnInit, OnDestroy {
         case 'CREAR_NODO': {
           let calleIdx = 0;
           if (acc.params.calleNombre) {
-            const idx = sel.calles.findIndex(c => c.nombre.toLowerCase().includes((acc.params.calleNombre as string).toLowerCase()));
+            const idx = this.findCalleByMatch(sel, acc.params.calleNombre);
             if (idx >= 0) calleIdx = idx;
           }
 
@@ -1176,57 +1276,47 @@ export class DesignerComponent implements OnInit, OnDestroy {
           break;
         }
         case 'CONECTAR_NODOS': {
-          const oName = (acc.params.origenNombre as string || '').toLowerCase();
-          const dName = (acc.params.destinoNombre as string || '').toLowerCase();
-
-          let oNode: Actividad | null = null;
-          let dNode: Actividad | null = null;
-          for (const c of sel.calles) {
-            for (const a of c.actividades) {
-              if (a.nombre.toLowerCase().includes(oName)) oNode = a;
-              if (a.nombre.toLowerCase().includes(dName)) dNode = a;
+          const oMatch = this.findActividadByMatch(sel, acc.params.origenNombre);
+          const dMatch = this.findActividadByMatch(sel, acc.params.destinoNombre);
+          if (oMatch && dMatch) {
+            const exists = sel.transiciones.some(t => t.origenId === oMatch.act.id && t.destinoId === dMatch.act.id);
+            if (!exists) {
+              const hasCondOrLabel = Boolean(
+                (acc.params.condicion && String(acc.params.condicion).trim()) ||
+                (acc.params.etiqueta && String(acc.params.etiqueta).trim())
+              );
+              const defaultTipoRuta: TipoRuta =
+                oMatch.act.tipo === 'DECISION' && hasCondOrLabel ? 'CONDICIONAL' : 'SECUENCIAL';
+              sel.transiciones.push({
+                id: crypto.randomUUID(), origenId: oMatch.act.id, destinoId: dMatch.act.id,
+                tipoRuta: acc.params.tipo || acc.params.tipoRuta || defaultTipoRuta,
+                condicion: acc.params.condicion || '', etiqueta: acc.params.etiqueta || '', prioridad: 0,
+                color: '#475569', tipoLinea: 'solida', grosor: 2,
+                origenAnchor: 'auto', destinoAnchor: 'auto', enrutamiento: 'bezier'
+              });
             }
-          }
-          if (oNode && dNode) {
-            sel.transiciones.push({
-              id: crypto.randomUUID(), origenId: oNode.id, destinoId: dNode.id,
-              tipoRuta: acc.params.tipo || 'SECUENCIAL', condicion: '', etiqueta: '', prioridad: 0,
-              color: '#475569', tipoLinea: 'solida', grosor: 2,
-              origenAnchor: 'auto', destinoAnchor: 'auto', enrutamiento: 'bezier'
-            });
           }
           break;
         }
         case 'ELIMINAR_NODO': {
-          const nName = (acc.params.nombre as string || '').toLowerCase().trim();
-          if (!nName) break;
-          for (const c of sel.calles) {
-            const idx = c.actividades.findIndex(a => a.nombre.toLowerCase().includes(nName));
-            if (idx >= 0) {
-              const id = c.actividades[idx].id;
-              c.actividades.splice(idx, 1);
-              sel.transiciones = sel.transiciones.filter(t => t.origenId !== id && t.destinoId !== id);
-            }
+          const match = this.findActividadByMatch(sel, acc.params.nombre);
+          if (match) {
+            const id = match.act.id;
+            sel.calles[match.calleIdx].actividades.splice(match.actIdx, 1);
+            sel.transiciones = sel.transiciones.filter(t => t.origenId !== id && t.destinoId !== id);
           }
           break;
         }
         case 'MODIFICAR_NODO': {
-          const oldName = (acc.params.nombreActual as string || '').toLowerCase();
           const newName = acc.params.nuevoNombre as string || 'Nodo Renombrado';
-
-          for (const c of sel.calles) {
-            const act = c.actividades.find(a => a.nombre.toLowerCase().includes(oldName));
-            if (act) {
-              act.nombre = newName;
-              break;
-            }
+          const match = this.findActividadByMatch(sel, acc.params.nombreActual);
+          if (match) {
+            match.act.nombre = newName;
           }
           break;
         }
         case 'ELIMINAR_CALLE': {
-          const cName = (acc.params.nombre as string || '').toLowerCase().trim();
-          if (!cName) break;
-          const idx = sel.calles.findIndex(c => c.nombre.toLowerCase().includes(cName));
+          const idx = this.findCalleByMatch(sel, acc.params.nombre);
           if (idx >= 0) {
             const lane = sel.calles[idx];
             const nodeIds = lane.actividades.map(a => a.id);
@@ -1236,40 +1326,17 @@ export class DesignerComponent implements OnInit, OnDestroy {
           break;
         }
         case 'MOVER_NODO': {
-          const nName = (acc.params.nombreNodo || acc.params.nombre || '').toString().toLowerCase().trim();
-          const targetLaneName = (acc.params.nuevaCalleNombre || acc.params.nuevaCalleName || acc.params.calleNombre || '').toString().toLowerCase().trim();
+          const nName = (acc.params.nombreNodo || acc.params.nombre || '').toString().trim();
+          const targetLaneName = (acc.params.nuevaCalleNombre || acc.params.nuevaCalleName || acc.params.calleNombre || '').toString().trim();
           if (!nName || !targetLaneName) break;
 
-          let sourceNode: Actividad | null = null;
-          let sourceLaneIdx = -1;
-          let nodeIdx = -1;
-
-          for (let i = 0; i < sel.calles.length; i++) {
-            const idx = sel.calles[i].actividades.findIndex(a => a.nombre.toLowerCase().includes(nName));
-            if (idx >= 0) {
-              sourceNode = sel.calles[i].actividades[idx];
-              sourceLaneIdx = i;
-              nodeIdx = idx;
-              break;
-            }
-          }
-
-          if (sourceNode && sourceLaneIdx >= 0) {
-            const targetLaneIdx = sel.calles.findIndex(c => c.nombre.toLowerCase().includes(targetLaneName));
-            if (targetLaneIdx >= 0 && targetLaneIdx !== sourceLaneIdx) {
-              sel.calles[sourceLaneIdx].actividades.splice(nodeIdx, 1);
-              // Forzar que el nodo se reposicione automáticamente en la nueva calle
-              sourceNode.posX = undefined;
-              sourceNode.posY = undefined;
-              sel.calles[targetLaneIdx].actividades.push(sourceNode);
-              console.log(`[AiAssistant] Nodo '${sourceNode.nombre}' movido de '${sel.calles[sourceLaneIdx].nombre}' a '${sel.calles[targetLaneIdx].nombre}'`);
-            } else if (targetLaneIdx === sourceLaneIdx) {
-              console.warn(`[AiAssistant] El nodo ya está en la calle '${targetLaneName}'`);
-            } else {
-              console.error(`[AiAssistant] No se encontró la calle destino: '${targetLaneName}'`);
-            }
-          } else {
-            console.error(`[AiAssistant] No se encontró el nodo a mover: '${nName}'`);
+          const match = this.findActividadByMatch(sel, nName);
+          const targetLaneIdx = this.findCalleByMatch(sel, targetLaneName);
+          if (match && targetLaneIdx >= 0 && targetLaneIdx !== match.calleIdx) {
+            sel.calles[match.calleIdx].actividades.splice(match.actIdx, 1);
+            match.act.posX = undefined;
+            match.act.posY = undefined;
+            sel.calles[targetLaneIdx].actividades.push(match.act);
           }
           break;
         }
@@ -1279,31 +1346,24 @@ export class DesignerComponent implements OnInit, OnDestroy {
 
           const newCalles: Calle[] = [];
           for (const n of names) {
-            const lane = sel.calles.find(c => c.nombre.toLowerCase().includes(n.toLowerCase()));
-            if (lane) newCalles.push(lane);
+            const idx = this.findCalleByMatch(sel, n);
+            if (idx >= 0 && !newCalles.find(nc => nc.id === sel.calles[idx].id)) {
+              newCalles.push(sel.calles[idx]);
+            }
           }
-          // Añadir las que falten
           for (const c of sel.calles) {
             if (!newCalles.find(nc => nc.id === c.id)) newCalles.push(c);
           }
           sel.calles = newCalles;
           break;
         }
-        case 'MODIFICAR_TRANSICION': {
-          const oName = (acc.params.origenNombre as string || '').toLowerCase().trim();
-          const dName = (acc.params.destinoNombre as string || '').toLowerCase().trim();
-          if (!oName || !dName) break;
+        case 'MODIFICAR_TRANSICION':
+        case 'EDITAR_TRANSICION': {
+          const oMatch = this.findActividadByMatch(sel, acc.params.origenNombre);
+          const dMatch = this.findActividadByMatch(sel, acc.params.destinoNombre);
+          if (!oMatch || !dMatch) break;
 
-          let oNodeId = '';
-          let dNodeId = '';
-          for (const c of sel.calles) {
-            for (const a of c.actividades) {
-              if (a.nombre.toLowerCase().includes(oName)) oNodeId = a.id;
-              if (a.nombre.toLowerCase().includes(dName)) dNodeId = a.id;
-            }
-          }
-
-          const trans = sel.transiciones.find(t => t.origenId === oNodeId && t.destinoId === dNodeId);
+          const trans = sel.transiciones.find(t => t.origenId === oMatch.act.id && t.destinoId === dMatch.act.id);
           if (trans) {
             if (acc.params.etiqueta !== undefined) trans.etiqueta = acc.params.etiqueta;
             if (acc.params.condicion !== undefined) trans.condicion = acc.params.condicion;
@@ -1314,89 +1374,57 @@ export class DesignerComponent implements OnInit, OnDestroy {
           break;
         }
         case 'CAMBIAR_ESTILO': {
-          const targetName = (acc.params.nombre as string || '').toLowerCase().trim();
-          if (!targetName) break;
-
-          // Buscar en nodos
-          for (const c of sel.calles) {
-            const act = c.actividades.find(a => a.nombre.toLowerCase().includes(targetName));
-            if (act) {
-              if (acc.params.color) act.color = acc.params.color;
-              if (acc.params.ancho) act.ancho = acc.params.ancho;
-              if (acc.params.alto) act.alto = acc.params.alto;
-              if (acc.params.fontSize) act.fontSize = acc.params.fontSize;
-              if (acc.params.descripcion) act.descripcion = acc.params.descripcion;
-              return;
-            }
+          const actMatch = this.findActividadByMatch(sel, acc.params.nombre);
+          if (actMatch) {
+            const act = actMatch.act;
+            if (acc.params.color) act.color = acc.params.color;
+            if (acc.params.ancho) act.ancho = acc.params.ancho;
+            if (acc.params.alto) act.alto = acc.params.alto;
+            if (acc.params.fontSize) act.fontSize = acc.params.fontSize;
+            if (acc.params.descripcion) act.descripcion = acc.params.descripcion;
+            return;
           }
-          // Buscar en calles
-          const lane = sel.calles.find(c => c.nombre.toLowerCase().includes(targetName));
-          if (lane) {
+          const laneIdx = this.findCalleByMatch(sel, acc.params.nombre);
+          if (laneIdx >= 0) {
+            const lane = sel.calles[laneIdx];
             if (acc.params.color) lane.color = acc.params.color;
             if (acc.params.ancho) lane.ancho = acc.params.ancho;
           }
           break;
         }
         case 'MOVER_NODO_COORDENADAS': {
-          const nName = (acc.params.nombreNodo as string || '').toLowerCase().trim();
-          const x = acc.params.x;
-          const y = acc.params.y;
-
-          for (const c of sel.calles) {
-            const act = c.actividades.find(a => a.nombre.toLowerCase().includes(nName));
-            if (act) {
-              if (x !== undefined) act.posX = x;
-              if (y !== undefined) act.posY = y;
-              break;
-            }
+          const match = this.findActividadByMatch(sel, acc.params.nombreNodo);
+          if (match) {
+            if (acc.params.x !== undefined) match.act.posX = acc.params.x;
+            if (acc.params.y !== undefined) match.act.posY = acc.params.y;
           }
           break;
         }
         case 'ELIMINAR_TRANSICION': {
-          const oName = (acc.params.origenNombre as string || '').toLowerCase().trim();
-          const dName = (acc.params.destinoNombre as string || '').toLowerCase().trim();
-          if (!oName || !dName) break;
-
-          let oId = '';
-          let dId = '';
-          for (const c of sel.calles) {
-            for (const a of c.actividades) {
-              if (a.nombre.toLowerCase().includes(oName)) oId = a.id;
-              if (a.nombre.toLowerCase().includes(dName)) dId = a.id;
-            }
-          }
-
-          if (oId && dId) {
-            sel.transiciones = sel.transiciones.filter(t => !(t.origenId === oId && t.destinoId === dId));
+          const oMatch = this.findActividadByMatch(sel, acc.params.origenNombre);
+          const dMatch = this.findActividadByMatch(sel, acc.params.destinoNombre);
+          if (oMatch && dMatch) {
+            sel.transiciones = sel.transiciones.filter(t => !(t.origenId === oMatch.act.id && t.destinoId === dMatch.act.id));
           }
           break;
         }
         case 'RENOMBRAR_CALLE': {
-          const currentName = (acc.params.nombreActual as string || '').toLowerCase().trim();
+          const idx = this.findCalleByMatch(sel, acc.params.nombreActual);
           const newLaneName = acc.params.nuevoNombre as string || 'Calle Renombrada';
-          if (!currentName) break;
-
-          const lane = sel.calles.find(c => c.nombre.toLowerCase().includes(currentName));
-          if (lane) {
-            lane.nombre = newLaneName;
+          if (idx >= 0) {
+            sel.calles[idx].nombre = newLaneName;
           }
           break;
         }
         case 'ASIGNAR_PLANTILLA': {
-          const nodeName = (acc.params.nombreNodo as string || '').toLowerCase().trim();
-          const tplName = (acc.params.nombrePlantilla as string || '').toLowerCase().trim();
-          if (!nodeName || !tplName || !this.sel) break;
+          const actMatch = this.findActividadByMatch(sel, acc.params.nombreNodo);
+          const tplNorm = this.normalizeMatchText(acc.params.nombrePlantilla);
+          if (!actMatch || !tplNorm) break;
 
-          const tpl = (this.templates() || []).find((t: any) => t.nombre.toLowerCase().includes(tplName));
-          if (!tpl) break;
-
-          for (const c of this.sel.calles) {
-            const act = c.actividades.find((a: any) => a.nombre.toLowerCase().includes(nodeName));
-            if (act) {
-              act.plantillaId = tpl.id;
-              act.esquemaFormulario = { fields: JSON.parse(JSON.stringify(tpl.campos)) };
-              break;
-            }
+          const tpl = (this.templates() || []).find((t: any) => this.normalizeMatchText(t.nombre).includes(tplNorm));
+          if (tpl) {
+            actMatch.act.plantillaId = tpl.id;
+            actMatch.act.esquemaFormulario = { fields: JSON.parse(JSON.stringify(tpl.campos)) };
           }
           break;
         }

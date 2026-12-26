@@ -1,5 +1,6 @@
 package com.bpm.inteligente.service;
 
+import com.bpm.inteligente.controller.OnlyOfficeController;
 import com.bpm.inteligente.domain.DocumentoVersionado;
 import com.bpm.inteligente.domain.PermisoDocumento;
 import com.bpm.inteligente.domain.Usuario;
@@ -11,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -89,6 +92,19 @@ class OnlyOfficeServiceTest {
         String token = (String) config.get("token");
         assertNotNull(token);
         assertTrue(svc.validateOnlyOfficeToken("Bearer " + token, null));
+        assertTrue(svc.validateOnlyOfficeToken("Bearer " + token, null, "doc-123", false));
+        // Token issued for doc-123 must be rejected on doc-other and on write callbacks when read-only
+        assertFalse(svc.validateOnlyOfficeToken("Bearer " + token, null, "doc-other", false));
+        assertFalse(svc.validateOnlyOfficeToken("Bearer " + token, null, "doc-123", true));
         assertFalse(svc.validateOnlyOfficeToken("Bearer invalid.jwt.token", null));
+
+        OnlyOfficeController controller = new OnlyOfficeController(svc);
+        assertEquals(HttpStatus.UNAUTHORIZED, controller.downloadForOnlyOffice("doc-other", "Bearer " + token).getStatusCode());
+        ResponseEntity<Map<String, Object>> roCallback = controller.callback(
+                Map.of("status", 2, "key", "doc-123-v2"), "doc-123", "Bearer " + token);
+        assertEquals(HttpStatus.UNAUTHORIZED, roCallback.getStatusCode());
+        ResponseEntity<Map<String, Object>> crossDocCallback = controller.callback(
+                Map.of("status", 2, "key", "doc-other-v1"), "doc-other", "Bearer " + token);
+        assertEquals(HttpStatus.UNAUTHORIZED, crossDocCallback.getStatusCode());
     }
 }

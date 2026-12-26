@@ -12,25 +12,30 @@ class AppConfig {
   // ── URLs de Producción (inyectadas en build mediante --dart-define) ──
   static const String _prodApiUrl = String.fromEnvironment(
     'BPM_API_URL',
-    defaultValue: 'https://api.smartflow.example/api',
+    defaultValue: 'https://bpm-backend-core-qhorwtvtra-uc.a.run.app/api',
   );
   static const String _prodWsUrl = String.fromEnvironment(
     'BPM_WS_URL',
-    defaultValue: 'wss://api.smartflow.example/ws-bpm',
-  );
-  static const String _prodAiUrl = String.fromEnvironment(
-    'BPM_AI_URL',
-    defaultValue: 'https://ai.smartflow.example/api/ai',
+    defaultValue: 'wss://bpm-backend-core-qhorwtvtra-uc.a.run.app/ws-bpm',
   );
 
-  // ── URLs de Desarrollo Local ──
+  // ── URLs de Desarrollo Local (externalizadas mediante --dart-define=DEV_HOST=...) ──
+  static const String _devHost = String.fromEnvironment(
+    'DEV_HOST',
+    defaultValue: '192.168.100.31',
+  );
+  static const String _customApiBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: '',
+  );
   static const String _devApiUrlWeb = 'http://localhost:8080/api';
-  static const String _devApiUrlMobile = 'http://192.168.100.31:8080/api';
+  static const String _devApiUrlMobile = 'http://$_devHost:8080/api';
   static const String _devWsUrlWeb = 'ws://localhost:8080/ws-bpm';
-  static const String _devWsUrlMobile = 'ws://192.168.100.31:8080/ws-bpm';
+  static const String _devWsUrlMobile = 'ws://$_devHost:8080/ws-bpm';
 
   /// URL base de la API REST según el entorno y la plataforma.
   static String get apiUrl {
+    if (_customApiBaseUrl.isNotEmpty) return _customApiBaseUrl;
     if (useProd) return _prodApiUrl;
     // En desarrollo, diferencia entre web y mobile
     return const bool.fromEnvironment('dart.library.html', defaultValue: false)
@@ -46,11 +51,14 @@ class AppConfig {
         : _devWsUrlMobile;
   }
 
-  /// URL del Microservicio de IA (FastAPI) para Visión IA / Voz
+  static const String _customAiUrl = String.fromEnvironment(
+    'BPM_AI_URL',
+    defaultValue: '',
+  );
+
+  /// URL del Gateway de IA autenticado en Spring Boot (`/api/ai-proxy`) o override `BPM_AI_URL`.
   static String get aiServiceUrl {
-    if (useProd) return _prodAiUrl;
-    return const bool.fromEnvironment('dart.library.html', defaultValue: false)
-        ? 'http://localhost:8000/api/ai'
-        : 'http://192.168.100.31:8000/api/ai';
+    if (_customAiUrl.isNotEmpty) return _customAiUrl;
+    return '$apiUrl/ai-proxy';
   }
 }

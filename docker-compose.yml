@@ -10,6 +10,12 @@ services:
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   onlyoffice:
     image: onlyoffice/documentserver:latest
@@ -22,12 +28,19 @@ services:
       - JWT_SECRET=${ONLYOFFICE_JWT_SECRET:-bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}
       - JWT_HEADER=Authorization
       - ALLOW_PRIVATE_IP_ADDRESS=true
-      - ALLOW_META_IP_ADDRESS=true
+      - ALLOW_META_IP_ADDRESS=false
     volumes:
       - onlyoffice_data:/var/www/onlyoffice/Data
       - onlyoffice_logs:/var/log/onlyoffice
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    mem_limit: 2048m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthcheck || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 5
 
 volumes:
   redis_data:

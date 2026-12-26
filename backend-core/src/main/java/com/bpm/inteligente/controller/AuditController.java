@@ -1,6 +1,7 @@
 package com.bpm.inteligente.controller;
 
 import com.bpm.inteligente.domain.AuditLog;
+import com.bpm.inteligente.security.TenantAccessGuard;
 import com.bpm.inteligente.service.AuditService;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
@@ -24,6 +25,8 @@ import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.FillPatternType;
 import org.apache.poi.ss.usermodel.BorderStyle;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.awt.Color;
@@ -38,7 +41,11 @@ public class AuditController {
 
     private final AuditService auditService;
 
+    @Autowired(required = false)
+    private TenantAccessGuard tenantAccessGuard;
+
     @GetMapping("/tenant/{tenantId}")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public List<AuditLog> listarPorTenant(
             @PathVariable String tenantId,
             @RequestParam(required = false) String usuarioNombre,
@@ -47,16 +54,38 @@ public class AuditController {
             @RequestParam(required = false) String fechaFin,
             @RequestParam(required = false) String cargo,
             @RequestParam(required = false) String departamentoId,
-            @RequestParam(required = false) String rol) {
-        return auditService.listarPorTenant(tenantId, usuarioNombre, accion, fechaInicio, fechaFin, cargo, departamentoId, rol);
+            @RequestParam(required = false) String rol,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            HttpServletResponse response) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
+        List<AuditLog> all = auditService.listarPorTenant(tenantId, usuarioNombre, accion, fechaInicio, fechaFin, cargo, departamentoId, rol);
+        if (page != null || size != null) {
+            int p = Math.max(0, page != null ? page : 0);
+            int s = Math.max(1, Math.min(200, size != null ? size : 50));
+            int total = all.size();
+            int from = Math.min(p * s, total);
+            int to = Math.min(from + s, total);
+            if (response != null) {
+                response.setHeader("X-Total-Count", String.valueOf(total));
+                response.setHeader("X-Total-Pages", String.valueOf((int) Math.ceil(total / (double) s)));
+                response.setHeader("X-Page", String.valueOf(p));
+                response.setHeader("X-Page-Size", String.valueOf(s));
+            }
+            return all.subList(from, to);
+        }
+        return all.size() > 500 ? all.subList(0, 500) : all;
     }
 
     @GetMapping("/tenant/{tenantId}/verify-chain")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public java.util.Map<String, Object> verificarCadena(@PathVariable String tenantId) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
         return auditService.verificarIntegridadCadena(tenantId);
     }
 
     @GetMapping("/tenant/{tenantId}/export/excel")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public void exportToExcel(
             @PathVariable String tenantId,
             @RequestParam(required = false) String usuarioNombre,
@@ -67,6 +96,7 @@ public class AuditController {
             @RequestParam(required = false) String departamentoId,
             @RequestParam(required = false) String rol,
             HttpServletResponse response) throws IOException {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
 
         List<AuditLog> logs = auditService.listarPorTenant(tenantId, usuarioNombre, accion, fechaInicio, fechaFin, cargo, departamentoId, rol);
 
@@ -121,6 +151,7 @@ public class AuditController {
     }
 
     @GetMapping("/tenant/{tenantId}/export/pdf")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public void exportToPdf(
             @PathVariable String tenantId,
             @RequestParam(required = false) String usuarioNombre,
@@ -131,6 +162,7 @@ public class AuditController {
             @RequestParam(required = false) String departamentoId,
             @RequestParam(required = false) String rol,
             HttpServletResponse response) throws IOException, DocumentException {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
 
         List<AuditLog> logs = auditService.listarPorTenant(tenantId, usuarioNombre, accion, fechaInicio, fechaFin, cargo, departamentoId, rol);
 

@@ -40,8 +40,35 @@ export class OnlyOfficeService {
   private readonly docsUrl = `${environment.apiUrl}/documentos`;
   private docsApiScriptPromise: Promise<void> | null = null;
 
-  getStatus(): Observable<{ enabled: boolean; serverUrl: string }> {
-    return this.http.get<{ enabled: boolean; serverUrl: string }>(`${this.baseUrl}/status`);
+  getStatus(): Observable<{
+    enabled: boolean;
+    reachable?: boolean;
+    available?: boolean;
+    onlyofficeAvailable?: boolean;
+    fallbackToTiptap?: boolean;
+    serverUrl: string;
+    reason?: string;
+  }> {
+    return this.http.get<any>(`${this.baseUrl}/status`);
+  }
+
+  openBorradorOffice(tramiteId: string): Observable<any> {
+    return this.http.post<any>(`${this.baseUrl}/tramite/${tramiteId}/borrador-office`, {});
+  }
+
+  compilarPdfDesdeOffice(tramiteId: string): Observable<any> {
+    return this.http.post<any>(`${this.baseUrl}/tramite/${tramiteId}/compilar-pdf`, {});
+  }
+
+  openNotaOffice(documentoId: string): Observable<any> {
+    return this.http.post<any>(`${this.baseUrl}/documento/${documentoId}/nota-office`, {});
+  }
+
+  getDownloadTicket(target: string, mode: 'preview' | 'download' = 'preview'): Observable<{ url: string; dlToken: string; expiresInSeconds: number }> {
+    return this.http.get<{ url: string; dlToken: string; expiresInSeconds: number }>(
+      `${environment.apiUrl}/archivos/download-ticket`,
+      { params: { target, mode } }
+    );
   }
 
   getEditorConfig(documentoId: string): Observable<OnlyOfficeConfigResponse> {

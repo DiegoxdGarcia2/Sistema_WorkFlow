@@ -10,11 +10,17 @@ import com.bpm.inteligente.repository.RegistroActividadRepository;
 import com.bpm.inteligente.repository.TramiteRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -31,6 +37,9 @@ public class TramiteService {
     private final SubscriptionQuotaService quotaService;
     private final DocumentoService documentoService;
 
+    @Autowired(required = false)
+    private MongoTemplate mongoTemplate;
+
     /**
      * Instancia un nuevo Trámite a partir de una PoliticaNegocio activa.
      * Crea automáticamente el primer RegistroActividad en PENDIENTE
@@ -43,6 +52,15 @@ public class TramiteService {
 
     @Transactional
     public Tramite iniciar(String politicaId, String usuarioId, String clienteId, String documentoCliente, String clienteNombre, List<RegistroActividad.ArchivoInfo> archivosIniciales) {
+        return iniciarInternal(politicaId, usuarioId, clienteId, documentoCliente, clienteNombre, archivosIniciales, null);
+    }
+
+    @Transactional
+    public Tramite iniciarConOfflineId(String politicaId, String usuarioId, String clienteId, String documentoCliente, String clienteNombre, String offlineId) {
+        return iniciarInternal(politicaId, usuarioId, clienteId, documentoCliente, clienteNombre, null, offlineId);
+    }
+
+    private Tramite iniciarInternal(String politicaId, String usuarioId, String clienteId, String documentoCliente, String clienteNombre, List<RegistroActividad.ArchivoInfo> archivosIniciales, String offlineId) {
         PoliticaNegocio politica = politicaService.buscarPorId(politicaId);
         Usuario usuario = usuarioRepo.findById(usuarioId)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario", "id", usuarioId));
@@ -138,6 +156,7 @@ public class TramiteService {
                 .politicaId(politicaId)
                 .tenantId(politica.getTenantId())
                 .codigoSeguimiento(code)
+                .offlineId(offlineId != null && !offlineId.isBlank() ? offlineId : null)
                 .estado(EstadoTramite.INICIADO)
                 .clienteId(clienteId)
                 .documentoCliente(documentoCliente)
@@ -145,16 +164,22 @@ public class TramiteService {
                 .build();
         tramite = tramiteRepo.save(tramite);
 
-        // 4. Crear el primer registro de actividad
+        // 4. Crear el primer registro de actividad con snapshots analíticos BI
         RegistroActividad primerRegistro = RegistroActividad.builder()
                 .id(UUID.randomUUID().toString())
                 .tramiteId(tramite.getId())
                 .tenantId(tramite.getTenantId())
+                .politicaId(politicaId)
+                .calleId(calleInicial != null ? calleInicial.getId() : null)
+                .prioridad("NORMAL")
+                .slaMinutosSnapshot(actividadInicial.getSlaMinutos())
                 .actividadId(actividadInicial.getId())
                 .actividadNombre(actividadInicial.getNombre())
                 .departamentoId(deptoId)
                 .estado(isCliente ? EstadoRegistro.PENDIENTE : EstadoRegistro.EN_PROGRESO)
                 .asignadoEn(java.time.Instant.now())
+                .tomadoEn(isCliente ? null : java.time.Instant.now())
+                .tiempoEsperaSegundos(isCliente ? null : 0L)
                 .ejecutadoPorId(isCliente ? null : usuario.getId())
                 .ejecutadoPor(isCliente ? null : (usuario.getNombre() + " " + (usuario.getApellido() != null ? usuario.getApellido() : "")))
                 .archivos(archivosIniciales != null ? archivosIniciales : new java.util.ArrayList<>())
@@ -256,47 +281,104 @@ public class TramiteService {
     }
 
     public List<Tramite> buscarTrackingPorTermino(String termino) {
-        // 1. Buscar en Cliente por término (nombre, apellido, CI, correo)
-        List<com.bpm.inteligente.domain.Cliente> clientesMatch = clienteRepo.buscarPorTermino(null, termino);
-        List<String> clienteIds = clientesMatch.stream().map(com.bpm.inteligente.domain.Cliente::getId).toList();
+        if (termino == null || termino.isBlank()) {
+            return List.of();
+        }
+        String currentTenant = com.bpm.inteligente.config.TenantContext.getCurrentTenant();
+        boolean isCliente = false;
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.isAuthenticated()) {
+            Object principal = auth.getPrincipal();
+            if (principal instanceof Usuario u) {
+                isCliente = u.getRol() == com.bpm.inteligente.domain.enums.RolUsuario.CLIENTE;
+            } else if (auth.getAuthorities() != null) {
+                isCliente = auth.getAuthorities().stream()
+                        .anyMatch(a -> "ROLE_CLIENTE".equals(a.getAuthority()));
+            }
+        }
 
-        // 2. Buscar trámites que coincidan con los IDs de cliente, el nombre de cliente guardado, 
-        //    el documento guardado, el propio ID del trámite (código de seguimiento), o el número de trámite.
-        // Como no tenemos una consulta compleja en Mongo, usamos findAll y filtramos, 
-        // o podemos hacer un par de consultas y juntarlas. Mejor traer los que coinciden.
-        
-        List<Tramite> resultado = new java.util.ArrayList<>();
-        
-        // Trámite por ID exacto (código seguimiento)
-        tramiteRepo.findById(termino).ifPresent(resultado::add);
-        
-        // Trámites por ID de cliente
-        if (!clienteIds.isEmpty()) {
-            List<Tramite> porClienteId = tramiteRepo.findAll().stream()
-                    .filter(t -> clienteIds.contains(t.getClienteId()))
-                    .toList();
-            for (Tramite t : porClienteId) {
-                if (resultado.stream().noneMatch(r -> r.getId().equals(t.getId()))) {
+        String trimmed = termino.trim();
+        String cleanTermino = trimmed.replaceFirst("^#", "").trim();
+
+        // En contexto público anónimo o rol CLIENTE: exigir >= 6 caracteres y coincidencia exacta por código o ID (sin búsqueda difusa PII)
+        if (currentTenant == null || currentTenant.isBlank() || isCliente) {
+            if (cleanTermino.length() < 6) {
+                return List.of();
+            }
+            if (mongoTemplate != null) {
+                String safeExact = "^#?" + Pattern.quote(cleanTermino) + "$";
+                Criteria exactRoot = new Criteria().orOperator(
+                        Criteria.where("_id").is(trimmed),
+                        Criteria.where("codigoSeguimiento").regex(safeExact, "i")
+                );
+                if (currentTenant != null && !currentTenant.isBlank()) {
+                    exactRoot = new Criteria().andOperator(Criteria.where("tenantId").is(currentTenant), exactRoot);
+                }
+                Query query = Query.query(exactRoot)
+                        .with(Sort.by(Sort.Direction.DESC, "iniciadoEn"))
+                        .limit(30);
+                return mongoTemplate.find(query, Tramite.class);
+            }
+
+            List<Tramite> exactResult = new ArrayList<>();
+            tramiteRepo.findById(trimmed).ifPresent(t -> {
+                if (currentTenant == null || currentTenant.isBlank() || currentTenant.equals(t.getTenantId())) {
+                    exactResult.add(t);
+                }
+            });
+            for (Tramite t : tramiteRepo.findByCodigoSeguimientoIgnoreCase(cleanTermino)) {
+                if ((currentTenant == null || currentTenant.isBlank() || currentTenant.equals(t.getTenantId()))
+                        && exactResult.stream().noneMatch(r -> r.getId().equals(t.getId()))) {
+                    exactResult.add(t);
+                }
+            }
+            return exactResult.stream().limit(30).toList();
+        }
+
+        String quotedTermino = Pattern.quote(trimmed);
+        List<com.bpm.inteligente.domain.Cliente> clientesMatch = clienteRepo.buscarPorTermino(currentTenant, quotedTermino);
+        List<String> clienteIds = clientesMatch.stream()
+                .map(com.bpm.inteligente.domain.Cliente::getId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        if (mongoTemplate != null) {
+            List<Criteria> orCriteria = new ArrayList<>();
+            orCriteria.add(Criteria.where("_id").is(trimmed));
+            String safeQuoted = Pattern.quote(cleanTermino);
+            orCriteria.add(Criteria.where("codigoSeguimiento").regex("^#?" + safeQuoted, "i"));
+            orCriteria.add(Criteria.where("documentoCliente").regex(safeQuoted, "i"));
+            orCriteria.add(Criteria.where("clienteNombre").regex(safeQuoted, "i"));
+            if (!clienteIds.isEmpty()) {
+                orCriteria.add(Criteria.where("clienteId").in(clienteIds));
+            }
+
+            Criteria root = new Criteria().andOperator(
+                    Criteria.where("tenantId").is(currentTenant),
+                    new Criteria().orOperator(orCriteria.toArray(new Criteria[0]))
+            );
+            Query query = Query.query(root)
+                    .with(Sort.by(Sort.Direction.DESC, "iniciadoEn"))
+                    .limit(30);
+            return mongoTemplate.find(query, Tramite.class);
+        }
+
+        List<Tramite> resultado = new ArrayList<>();
+        tramiteRepo.findById(trimmed).ifPresent(t -> {
+            if (currentTenant.equals(t.getTenantId())) {
+                resultado.add(t);
+            }
+        });
+        for (String cid : clienteIds) {
+            for (Tramite t : tramiteRepo.findByClienteId(cid)) {
+                if (currentTenant.equals(t.getTenantId())
+                        && resultado.stream().noneMatch(r -> r.getId().equals(t.getId()))) {
                     resultado.add(t);
                 }
             }
         }
-        
-        // Trámites por nombre, CI o codigoSeguimiento guardados en el documento
-        final String cleanTermino = termino.replaceFirst("^#", "").trim().toLowerCase();
-        List<Tramite> porDatos = tramiteRepo.findAll().stream()
-                .filter(t -> (t.getDocumentoCliente() != null && t.getDocumentoCliente().toLowerCase().contains(cleanTermino)) ||
-                             (t.getClienteNombre() != null && t.getClienteNombre().toLowerCase().contains(cleanTermino)) ||
-                             (t.getCodigoSeguimiento() != null && t.getCodigoSeguimiento().replaceFirst("^#", "").toLowerCase().contains(cleanTermino)))
-                .toList();
-        
-        for (Tramite t : porDatos) {
-            if (resultado.stream().noneMatch(r -> r.getId().equals(t.getId()))) {
-                resultado.add(t);
-            }
-        }
-
-        return resultado;
+        return resultado.stream().limit(30).toList();
     }
 
     public List<Tramite> listarPorTenantYEstado(String tenantId, EstadoTramite estado) {
@@ -323,13 +405,22 @@ public class TramiteService {
     }
 
     private List<com.bpm.inteligente.dto.MonitorTramiteDTO> mappingMonitor(List<Tramite> lista) {
-        // Optimización: Cachear políticas y departamentos en memoria para evitar el problema N+1
+        if (lista == null || lista.isEmpty()) return List.of();
         java.util.Map<String, PoliticaNegocio> politicasCache = new java.util.HashMap<>();
         java.util.Map<String, Departamento> deptosCache = new java.util.HashMap<>();
 
+        List<String> tramiteIds = lista.stream().map(Tramite::getId).filter(Objects::nonNull).toList();
+        Map<String, List<RegistroActividad>> regsPorTramite = new HashMap<>();
+        if (!tramiteIds.isEmpty()) {
+            List<RegistroActividad> allRegs = registroRepo.findByTramiteIdIn(tramiteIds);
+            if (allRegs != null) {
+                regsPorTramite = allRegs.stream().collect(Collectors.groupingBy(RegistroActividad::getTramiteId));
+            }
+        }
+        final Map<String, List<RegistroActividad>> regsMapFinal = regsPorTramite;
+
         return lista.stream().map(t -> {
             try {
-                // Obtener Política con caché
                 PoliticaNegocio p = politicasCache.computeIfAbsent(t.getPoliticaId(), id -> {
                     try { return politicaService.buscarPorId(id); }
                     catch (Exception e) { return null; }
@@ -337,7 +428,7 @@ public class TramiteService {
                 
                 if (p == null) throw new RuntimeException("Politica no encontrada");
 
-                List<RegistroActividad> regs = registroRepo.findByTramiteId(t.getId());
+                List<RegistroActividad> regs = regsMapFinal.getOrDefault(t.getId(), List.of());
                 
                 List<com.bpm.inteligente.dto.MonitorTramiteDTO.PasoActual> pasos = regs.stream().map(r -> {
                     Calle calle = buscarCalleDeActividad(p, r.getActividadId());

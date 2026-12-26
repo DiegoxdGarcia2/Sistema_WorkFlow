@@ -1,5 +1,10 @@
 .env
 .env.*
+cloudrun-env.yaml
+*env.yaml
+*.pem
+*.jks
+*firebase-service-account.json
 target/
 .idea/
 .vscode/

@@ -1,6 +1,7 @@
 package com.bpm.inteligente.domain;
 
 import com.bpm.inteligente.domain.enums.RolUsuario;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.*;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.annotation.Version;
@@ -40,12 +41,15 @@ public class Usuario implements UserDetails {
     private String apellido;
     private String telefono;
     private String cargo;
+    @Indexed
+    private String cargoId;
     private String departamento;
     private String departamentoId;
 
     @Indexed(unique = true)
     private String email;
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String password;
     private RolUsuario rol;
     private String clienteId;

@@ -33,5 +33,15 @@ public interface RegistroActividadRepository extends MongoRepository<RegistroAct
 
     long countByEstado(EstadoRegistro estado);
 
+    long countByTenantIdAndEstado(String tenantId, EstadoRegistro estado);
+
     List<RegistroActividad> findByEstadoIn(List<EstadoRegistro> estados);
+
+    List<RegistroActividad> findByTramiteIdIn(List<String> tramiteIds);
+
+    List<RegistroActividad> findByTenantIdAndEstado(String tenantId, EstadoRegistro estado);
+
+    List<RegistroActividad> findByTenantId(String tenantId);
+
+    List<RegistroActividad> findByTenantIdAndEjecutadoPorIsNullAndEstado(String tenantId, EstadoRegistro estado);
 }

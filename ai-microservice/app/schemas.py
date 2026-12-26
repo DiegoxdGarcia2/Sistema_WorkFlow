@@ -8,6 +8,21 @@ class AiCommandRequest(BaseModel):
     contexto: Optional[dict] = None
 
 
+class ChatHistoryItem(BaseModel):
+    role: str
+    content: str
+
+
+class ConversationalAssistantRequest(BaseModel):
+    politicaId: Optional[str] = None
+    instruccion: str
+    contexto: Optional[dict] = None
+    historial: list[ChatHistoryItem] = Field(default_factory=list)
+    sessionId: Optional[str] = None
+    mode: str = "CHAT"  # "CHAT" | "VOICE"
+    tenantId: Optional[str] = None
+
+
 class AiAction(BaseModel):
     tipo: str
     params: dict = Field(default_factory=dict)
@@ -16,6 +31,15 @@ class AiAction(BaseModel):
 class AiActionResponse(BaseModel):
     explicacion: str
     acciones: list[AiAction] = Field(default_factory=list)
+
+
+class ConversationalAssistantResponse(BaseModel):
+    explicacion: str
+    respuestaConversacional: str
+    acciones: list[AiAction] = Field(default_factory=list)
+    sugerencias: list[str] = Field(default_factory=list)
+    necesitaConfirmacion: bool = False
+    preguntaClarificacion: Optional[str] = None
 
 
 # ── Chatbot ──────────────────────────────────────────────────────
@@ -227,3 +251,30 @@ ACCIONES SOPORTADAS:
 - REORDENAR_CALLES (nombresOrdenados: array de strings)
 - EDITAR_TRANSICION (origenNombre, destinoNombre, etiqueta, condicion, color, tipoLinea: solida|punteada|lineas, grosor)
 - NOT_SUPPORTED (razon)"""
+
+CONVERSATIONAL_DESIGNER_PROMPT = """Eres 'Antigravity Copilot', un arquitecto BPMN conversacional estilo ChatGPT que co-diseña procesos en vivo mientras conversa en español con el usuario.
+
+REGLAS DE CONVERSACIÓN Y DIAGRAMACIÓN EN VIVO:
+1. Analiza el historial de charla y el diagrama actual ('contexto': calles, actividades, transiciones).
+2. Siempre responde en JSON válido con las claves exactas:
+   - "explicacion": resumen técnico corto de los cambios hechos al diagrama.
+   - "respuestaConversacional": respuesta amable, natural y directa en español dirigida al usuario. Si mode == "VOICE", mantenla breve (1 a 3 oraciones claras, sin markdown ni listas largas para que suene bien al hablarse en voz alta).
+   - "acciones": lista de 0 a N acciones BPMN que se aplicarán INMEDIATAMENTE sobre el lienzo mientras hablan. Si el usuario solo saluda o hace una pregunta conceptual, devuelve "acciones": [].
+   - "sugerencias": 2 o 3 siguientes pasos accionables breves (máx 60 chars cada uno) que aparecerán como chips clicables.
+   - "necesitaConfirmacion": true si el usuario pide algo destructivo/ambiguo (ej. borrar todo o eliminar una calle con nodos) antes de ejecutarlo, sino false.
+   - "preguntaClarificacion": pregunta breve si falta un dato importante para completar la idea, o null.
+3. CIRUGÍA VS CREACIÓN: Si el nodo o calle ya existe en el contexto, modifica/conecta/mueve el existente en lugar de duplicarlo.
+4. ACCIONES SOPORTADAS:
+   - CREAR_CALLE (nombre, color)
+   - CREAR_NODO (tipo: INICIO|FIN|TAREA|DECISION|FORK|JOIN|WEBHOOK|AGENTE_IA, nombre, calleNombre)
+   - ELIMINAR_NODO (nombre)
+   - CONECTAR_NODOS (origenNombre, destinoNombre)
+   - MODIFICAR_NODO (nombreActual, nuevoNombre)
+   - ELIMINAR_CALLE (nombre)
+   - MOVER_NODO (nombreNodo, nuevaCalleNombre)
+   - CAMBIAR_ESTILO (nombre, color, ancho, alto, fontSize: sm|md|lg)
+   - ASIGNAR_PLANTILLA (nombreNodo, nombrePlantilla)
+   - RENOMBRAR_CALLE (nombreActual, nuevoNombre)
+   - ELIMINAR_TRANSICION (origenNombre, destinoNombre)
+   - REORDENAR_CALLES (nombresOrdenados: array)
+   - EDITAR_TRANSICION (origenNombre, destinoNombre, etiqueta, condicion, color, tipoLinea: solida|punteada|lineas, grosor)"""

@@ -1,11 +1,13 @@
 package com.bpm.inteligente.controller;
 
+import com.bpm.inteligente.config.TenantContext;
 import com.bpm.inteligente.domain.*;
 import com.bpm.inteligente.domain.enums.EstadoTramite;
 import com.bpm.inteligente.dto.DomainMapper;
 import com.bpm.inteligente.dto.IniciarTramiteRequest;
 import com.bpm.inteligente.dto.TrackingDTO;
 import com.bpm.inteligente.dto.TramiteDTO;
+import com.bpm.inteligente.security.TenantAccessGuard;
 import com.bpm.inteligente.service.PoliticaNegocioService;
 import com.bpm.inteligente.service.RegistroActividadService;
 import com.bpm.inteligente.service.TramiteService;
@@ -13,17 +15,26 @@ import com.bpm.inteligente.service.SyncQueueProducer;
 import com.bpm.inteligente.dto.SyncRequestDTO;
 import com.bpm.inteligente.dto.SyncResponseDTO;
 import com.bpm.inteligente.repository.DocumentoVersionadoRepository;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.RestTemplate;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import java.time.Instant;
 import java.util.List;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/tramites")
-@CrossOrigin(origins = "*", allowedHeaders = "*")
 @RequiredArgsConstructor
 public class TramiteController {
 
@@ -34,29 +45,50 @@ public class TramiteController {
     private final com.bpm.inteligente.repository.UsuarioRepository usuarioRepo;
     private final DocumentoVersionadoRepository docRepository;
 
+    @Autowired(required = false)
+    private TenantAccessGuard tenantAccessGuard;
+
+    @Autowired(required = false)
+    @Qualifier("aiRestTemplate")
+    private RestTemplate aiRestTemplate;
+
     @org.springframework.beans.factory.annotation.Value("${ai.microservice.url:http://localhost:8000}")
     private String aiMicroserviceUrl;
 
+    @org.springframework.beans.factory.annotation.Value("${ai.microservice.secret:dev_secret_local_only}")
+    private String aiApiSecret;
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("isAuthenticated()")
     public TramiteDTO iniciar(@Valid @RequestBody IniciarTramiteRequest request) {
+        PoliticaNegocio politica = politicaService.buscarPorId(request.getPoliticaId());
+        if (tenantAccessGuard != null && politica != null) {
+            tenantAccessGuard.requireTenantMatch(politica.getTenantId());
+        }
         Tramite tramite = tramiteService.iniciar(
-                request.getPoliticaId(), 
+                request.getPoliticaId(),
                 request.getUsuarioId(),
                 request.getClienteId(),
                 request.getDocumentoCliente(),
                 request.getClienteNombre(),
                 request.getArchivosIniciales()
         );
-        PoliticaNegocio politica = politicaService.buscarPorId(tramite.getPoliticaId());
-        return DomainMapper.toDTO(tramite, politica.getNombre());
+        return DomainMapper.toDTO(tramite, politica != null ? politica.getNombre() : "Trámite");
     }
 
     @PostMapping("/sync")
     @ResponseStatus(HttpStatus.ACCEPTED)
+    @PreAuthorize("isAuthenticated()")
     public SyncResponseDTO sincronizarOffline(@RequestBody List<@Valid SyncRequestDTO> requests) {
         if (requests == null || requests.isEmpty()) {
             return new SyncResponseDTO(0, "EMPTY");
+        }
+        String currentTenant = TenantContext.getCurrentTenant();
+        for (SyncRequestDTO req : requests) {
+            if (currentTenant != null && !currentTenant.isBlank()) {
+                req.setTenantId(currentTenant);
+            }
         }
         try {
             syncQueueProducer.enqueueAll(requests);
@@ -64,12 +96,13 @@ public class TramiteController {
         } catch (Exception ex) {
             int procesados = 0;
             for (SyncRequestDTO req : requests) {
-                tramiteService.iniciar(
+                tramiteService.iniciarConOfflineId(
                         req.getPoliticaId(),
                         req.getUsuarioId(),
                         req.getClienteId(),
                         req.getDocumentoCliente(),
-                        req.getClienteNombre()
+                        req.getClienteNombre(),
+                        req.getOfflineId()
                 );
                 procesados++;
             }
@@ -79,6 +112,7 @@ public class TramiteController {
 
     @PostMapping("/ai-iniciar")
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("isAuthenticated()")
     public com.bpm.inteligente.dto.ai.AiAssignResponse aiIniciar(@RequestBody com.bpm.inteligente.dto.ai.AiAssignRequest request) {
         String clienteId = com.bpm.inteligente.config.TenantContext.getCurrentClienteId();
         String tenantId = com.bpm.inteligente.config.TenantContext.getCurrentTenant();
@@ -116,16 +150,19 @@ public class TramiteController {
                 .build();
 
         // 3. Llamar a Python
-        org.springframework.web.client.RestTemplate restTemplate = new org.springframework.web.client.RestTemplate();
+        RestTemplate rt = aiRestTemplate != null ? aiRestTemplate : new RestTemplate();
         String aiBase = (aiMicroserviceUrl != null && !aiMicroserviceUrl.isBlank())
                 ? aiMicroserviceUrl.replaceAll("/+$", "")
                 : "http://localhost:8000";
         String pythonUrl = aiBase + "/api/ai/forms/assign-workflow";
         com.bpm.inteligente.dto.ai.AiFromPythonResponse pyRes;
         try {
-            pyRes = restTemplate.postForObject(pythonUrl, pythonReq, com.bpm.inteligente.dto.ai.AiFromPythonResponse.class);
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("X-API-Secret", aiApiSecret != null ? aiApiSecret : "dev_secret_local_only");
+            pyRes = rt.postForObject(pythonUrl, new HttpEntity<>(pythonReq, headers), com.bpm.inteligente.dto.ai.AiFromPythonResponse.class);
         } catch (Exception e) {
-            System.err.println("Error llamando a Python AI assign: " + e.getMessage());
+            log.warn("Error llamando a Python AI assign: {}", e.getMessage());
             throw new com.bpm.inteligente.exception.BusinessRuleException("El servicio de IA no está disponible temporalmente.");
         }
 
@@ -197,69 +234,104 @@ public class TramiteController {
 
 
     @PostMapping("/{id}/cancelar")
-    @CrossOrigin(origins = "*", allowedHeaders = "*")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO')")
     public TramiteDTO cancelar(@PathVariable("id") String id) {
-        try {
-            System.out.println("🛑 Recibida solicitud de cancelación para trámite: " + id);
-            if (id == null || id.isEmpty()) {
-                throw new IllegalArgumentException("El ID del trámite no puede ser nulo o vacío");
-            }
-            Tramite tramite = tramiteService.cancelar(id);
-            
-            String nombrePolitica = "Trámite desconocido";
-            try {
-                PoliticaNegocio politica = politicaService.buscarPorId(tramite.getPoliticaId());
-                if (politica != null) nombrePolitica = politica.getNombre();
-            } catch (Exception e) {
-                System.err.println("⚠️ No se pudo obtener el nombre de la política al cancelar: " + e.getMessage());
-            }
-
-            System.out.println("✅ Trámite " + id + " cancelado exitosamente.");
-            return DomainMapper.toDTO(tramite, nombrePolitica);
-        } catch (Exception e) {
-            System.err.println("❌ ERROR al cancelar trámite " + id + ": " + e.getMessage());
-            e.printStackTrace();
-            throw e;
+        log.info("Recibida solicitud de cancelación para trámite: {}", id);
+        if (id == null || id.isEmpty()) {
+            throw new IllegalArgumentException("El ID del trámite no puede ser nulo o vacío");
         }
+        Tramite existing = tramiteService.buscarPorId(id);
+        if (tenantAccessGuard != null && existing != null) {
+            tenantAccessGuard.requireTenantMatch(existing.getTenantId());
+        }
+        Tramite tramite = tramiteService.cancelar(id);
+
+        String nombrePolitica = "Trámite desconocido";
+        try {
+            PoliticaNegocio politica = politicaService.buscarPorId(tramite.getPoliticaId());
+            if (politica != null) nombrePolitica = politica.getNombre();
+        } catch (Exception e) {
+            log.warn("No se pudo obtener el nombre de la política al cancelar: {}", e.getMessage());
+        }
+
+        log.info("Trámite {} cancelado exitosamente.", id);
+        return DomainMapper.toDTO(tramite, nombrePolitica);
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO')")
     public TramiteDTO buscarPorId(@PathVariable String id) {
         Tramite tramite = tramiteService.buscarPorId(id);
+        if (tenantAccessGuard != null && tramite != null) {
+            tenantAccessGuard.requireTenantMatch(tramite.getTenantId());
+        }
         String nombrePolitica = "Trámite Huérfano";
         try {
             PoliticaNegocio politica = politicaService.buscarPorId(tramite.getPoliticaId());
             nombrePolitica = politica.getNombre();
-        } catch (Exception e) {
-            // Ignore if orphaned
-        }
+        } catch (Exception ignored) {}
         return DomainMapper.toDTO(tramite, nombrePolitica);
     }
 
     @GetMapping("/tenant/{tenantId}")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO')")
     public List<TramiteDTO> listarPorTenantYEstado(
             @PathVariable String tenantId,
-            @RequestParam(defaultValue = "EN_PROGRESO") EstadoTramite estado) {
-        return tramiteService.listarPorTenantYEstado(tenantId, estado).stream()
+            @RequestParam(defaultValue = "EN_PROGRESO") EstadoTramite estado,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            HttpServletResponse response) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
+        List<Tramite> all = tramiteService.listarPorTenantYEstado(tenantId, estado);
+        List<Tramite> slice = paginateList(all, page, size, response);
+        return slice.stream()
                 .map(t -> {
                     String nombreP = "Trámite Huérfano";
                     try {
                         PoliticaNegocio p = politicaService.buscarPorId(t.getPoliticaId());
                         nombreP = p.getNombre();
-                    } catch(Exception e){}
+                    } catch (Exception ignored) {}
                     return DomainMapper.toDTO(t, nombreP);
                 })
                 .toList();
     }
 
     @GetMapping("/monitor/tenant/{tenantId}")
-    public List<com.bpm.inteligente.dto.MonitorTramiteDTO> monitor(@PathVariable String tenantId) {
-        return tramiteService.obtenerMonitorTramites(tenantId);
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO')")
+    public List<com.bpm.inteligente.dto.MonitorTramiteDTO> monitor(
+            @PathVariable String tenantId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            HttpServletResponse response) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
+        return paginateList(tramiteService.obtenerMonitorTramites(tenantId), page, size, response);
     }
 
     @GetMapping("/historial/tenant/{tenantId}")
-    public List<com.bpm.inteligente.dto.MonitorTramiteDTO> historial(@PathVariable String tenantId) {
-        return tramiteService.obtenerHistorialTramites(tenantId);
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO')")
+    public List<com.bpm.inteligente.dto.MonitorTramiteDTO> historial(
+            @PathVariable String tenantId,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size,
+            HttpServletResponse response) {
+        if (tenantAccessGuard != null) tenantAccessGuard.requireTenantMatch(tenantId);
+        return paginateList(tramiteService.obtenerHistorialTramites(tenantId), page, size, response);
+    }
+
+    private <T> List<T> paginateList(List<T> all, Integer page, Integer size, HttpServletResponse response) {
+        if (page == null && size == null) return all;
+        int p = Math.max(0, page != null ? page : 0);
+        int s = Math.max(1, Math.min(200, size != null ? size : 50));
+        int total = all.size();
+        int from = Math.min(p * s, total);
+        int to = Math.min(from + s, total);
+        if (response != null) {
+            response.setHeader("X-Total-Count", String.valueOf(total));
+            response.setHeader("X-Total-Pages", String.valueOf((int) Math.ceil(total / (double) s)));
+            response.setHeader("X-Page", String.valueOf(p));
+            response.setHeader("X-Page-Size", String.valueOf(s));
+        }
+        return all.subList(from, to);
     }
 
     /**
@@ -267,6 +339,7 @@ public class TramiteController {
      * Requiere ROL_CLIENTE.
      */
     @GetMapping("/mis-tramites")
+    @PreAuthorize("isAuthenticated()")
     public List<TrackingDTO> misTramites() {
         String clienteId = com.bpm.inteligente.config.TenantContext.getCurrentClienteId();
         String userId = com.bpm.inteligente.config.TenantContext.getCurrentUserId();
@@ -490,16 +563,18 @@ public class TramiteController {
             matchedDoc = byId.get();
             matchedRev = matchedDoc.getHistorial().get(matchedDoc.getHistorial().size() - 1);
         } else {
-            for (DocumentoVersionado doc : docRepository.findAll()) {
-                if (doc.getHistorial() == null) continue;
-                for (DocumentoVersionado.Revision rev : doc.getHistorial()) {
+            java.util.Optional<DocumentoVersionado> byHash = docRepository.findFirstByHistorialSha256Hash(key);
+            if (byHash.isEmpty()) {
+                byHash = docRepository.findFirstByHistorialSha256Hash(key.toLowerCase(java.util.Locale.ROOT));
+            }
+            if (byHash.isPresent() && byHash.get().getHistorial() != null) {
+                matchedDoc = byHash.get();
+                for (DocumentoVersionado.Revision rev : matchedDoc.getHistorial()) {
                     if (rev.getSha256Hash() != null && rev.getSha256Hash().equalsIgnoreCase(key)) {
-                        matchedDoc = doc;
                         matchedRev = rev;
                         break;
                     }
                 }
-                if (matchedDoc != null) break;
             }
         }
 

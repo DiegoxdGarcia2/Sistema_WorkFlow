@@ -102,7 +102,7 @@ export class MlAnalysisService {
 
   nlToAggregation(query: string, tenantId?: string, politicaId?: string, history?: any[]): Observable<any> {
     const payload = { query, tenantId, politicaId, history };
-    return this.http.post<any>(`${environment.aiServiceUrl}/nl-to-aggregation`, payload);
+    return this.http.post<any>(`${environment.apiUrl}/bi/v1/nlp/query`, payload);
   }
 
   exportReport(payload: {
@@ -112,20 +112,15 @@ export class MlAnalysisService {
     tenantId?: string;
     politicaId?: string;
     format: string;
+    chartImage?: string;
   }): Observable<Blob> {
-    return this.http.post(`${environment.aiServiceUrl}/export-report`, payload, {
+    return this.http.post(`${environment.apiUrl}/bi/v1/nlp/export-report`, payload, {
       responseType: 'blob'
     });
   }
 
   checkAiHealth(): Observable<any> {
-    // In production, we use a dedicated nginx proxy path to the AI microservice root.
-    // In local dev, we call the Python service directly.
-    if (environment.production) {
-      return this.http.get<any>('/ai-health/');
-    }
-    const url = environment.aiServiceUrl.replace('/api/ai', '');
-    return this.http.get<any>(`${url}/`);
+    return this.http.get<any>(`${environment.aiServiceUrl}/health`);
   }
 }
 

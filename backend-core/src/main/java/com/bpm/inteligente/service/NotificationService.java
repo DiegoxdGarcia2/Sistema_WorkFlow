@@ -28,6 +28,63 @@ public class NotificationService {
         return firebaseMessagingService.isFirebaseReady();
     }
 
+    /**
+     * Escala una alerta SLA vencido (100%) a los administradores del tenant vía WebSocket y FCM.
+     */
+    public void enviarAlertaSlaAdministradores(Tramite tramite, String actividadNombre, int slaMinutos, long minutosTranscurridos) {
+        if (tramite == null || tramite.getTenantId() == null) return;
+        String msg = String.format("ESCALAMIENTO SLA (100%%): La tarea '%s' del trámite %s superó %d min (%d min transcurridos).",
+                actividadNombre != null ? actividadNombre : "Actividad",
+                tramite.getCodigoSeguimiento() != null ? tramite.getCodigoSeguimiento() : tramite.getId(),
+                slaMinutos,
+                minutosTranscurridos);
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("tramiteId", tramite.getId());
+        payload.put("codigoSeguimiento", tramite.getCodigoSeguimiento());
+        payload.put("tenantId", tramite.getTenantId());
+        payload.put("actividadNombre", actividadNombre);
+        payload.put("slaMinutos", slaMinutos);
+        payload.put("minutosTranscurridos", minutosTranscurridos);
+        payload.put("mensaje", msg);
+
+        SocketMessageDTO socketMsg = SocketMessageDTO.builder()
+                .type("SLA_BREACH_ESCALAMIENTO")
+                .payload(payload)
+                .build();
+
+        String topic = "/topic/tenant/" + tramite.getTenantId() + "/sla-alerts";
+        try {
+            messagingTemplate.convertAndSend(topic, socketMsg);
+        } catch (Exception e) {
+            log.debug("No se pudo publicar alerta SLA en '{}': {}", topic, e.getMessage());
+        }
+
+        try {
+            List<Usuario> admins = usuarioRepo.findByTenantIdAndRol(
+                    tramite.getTenantId(), com.bpm.inteligente.domain.enums.RolUsuario.ADMINISTRADOR);
+            if (admins != null) {
+                Map<String, String> fcmData = Map.of(
+                        "tramiteId", tramite.getId() != null ? tramite.getId() : "",
+                        "type", "SLA_BREACH_ESCALAMIENTO",
+                        "mensaje", msg
+                );
+                for (Usuario admin : admins) {
+                    if (admin.isActivo() && admin.getFcmToken() != null && !admin.getFcmToken().isBlank()) {
+                        firebaseMessagingService.enviarNotificacionPush(
+                                admin.getFcmToken(),
+                                "Escalamiento SLA Vencido",
+                                msg,
+                                fcmData
+                        );
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Error enviando push de escalamiento SLA a administradores: {}", e.getMessage());
+        }
+    }
+
     private boolean publicarEnWebSocket(String clienteId, SocketMessageDTO socketMessage) {
         String channel = "websocket:tramite:cliente:" + clienteId;
         String destination = "/topic/tramite/cliente/" + clienteId;

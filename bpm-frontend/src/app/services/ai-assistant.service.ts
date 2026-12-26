@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, Subscription } from 'rxjs';
 import { environment } from '../../environments/environment';
 
 
@@ -9,8 +9,17 @@ export interface AiAction {
   params: any;
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface AiResponse {
   explicacion: string;
+  respuestaConversacional?: string;
+  sugerencias?: string[];
+  necesitaConfirmacion?: boolean;
+  preguntaClarificacion?: string | null;
   acciones: AiAction[];
 }
 
@@ -42,8 +51,25 @@ export class AiAssistantService {
       instruccion,
       contexto: contextoActual
     };
-    console.log('[AiAssistant] Sending command:', payload);
     return this.http.post<AiResponse>(`${this.apiUrl}/command`, payload);
+  }
+
+  conversar(
+    politicaId: string | undefined,
+    instruccion: string,
+    contextoActual: any,
+    historial: ChatMessage[],
+    sessionId: string,
+    mode: 'CHAT' | 'VOICE' = 'CHAT'
+  ): Observable<AiResponse> {
+    return this.http.post<AiResponse>(`${this.apiUrl}/converse`, {
+      politicaId: politicaId || 'new',
+      instruccion,
+      contexto: contextoActual,
+      historial,
+      sessionId,
+      mode,
+    });
   }
 
   // ── 2. Speech to Text (Voz a Texto) ──
@@ -82,6 +108,11 @@ export class AiAssistantService {
         console.log('[AiAssistant] Fallback a Whisper (MediaRecorder)...');
         this.iniciarGrabacionWhisper(onResult, onError, onEnd).catch(e => onError(e));
         return; // No disparamos el error hacia arriba para que la UI no se rompa
+      }
+      if (event.error === 'no-speech' || event.error === 'aborted') {
+        // Error no fatal en modo conversación continua; onend reiniciará el ciclo
+        this.isListening = false;
+        return;
       }
       this.isListening = false;
       onError(event.error);
@@ -230,20 +261,39 @@ export class AiAssistantService {
 
   private currentAudio: HTMLAudioElement | null = null;
   private currentUtterance: SpeechSynthesisUtterance | null = null;
+  private ttsSub: Subscription | null = null;
+  private ttsSessionToken = 0;
 
-  // ── 3. Text to Speech (Voz nativa instantánea + upgrade opcional con TTS externo) ──
-  hablar(texto: string): void {
+  // ── 3. Text to Speech (/tts autenticado en producción con fallback limpio a speechSynthesis) ──
+  hablar(texto: string, onComplete?: () => void): void {
     this.detenerHablar();
 
-    if (!texto || texto.trim().length === 0) return;
+    if (!texto || texto.trim().length === 0) {
+      if (onComplete) onComplete();
+      return;
+    }
 
-    // Usar speechSynthesis nativo de inmediato (instantáneo, sin delay)
-    if ('speechSynthesis' in window) {
+    const sessionToken = ++this.ttsSessionToken;
+    let finished = false;
+    const notifyDone = () => {
+      if (finished) return;
+      finished = true;
+      if (onComplete) onComplete();
+    };
+
+    const speakWithSynthesis = () => {
+      if (sessionToken !== this.ttsSessionToken) return;
+      if (!('speechSynthesis' in window)) {
+        notifyDone();
+        return;
+      }
+
+      let started = false;
       const speak = () => {
+        if (started || sessionToken !== this.ttsSessionToken) return;
+        started = true;
         const utterance = new SpeechSynthesisUtterance(texto);
         const voices = window.speechSynthesis.getVoices();
-
-        // Buscar la mejor voz en español disponible
         const preferredVoice =
           voices.find(v => v.lang.startsWith('es') && v.name.includes('Google')) ||
           voices.find(v => v.lang.startsWith('es') && v.name.includes('Helena')) ||
@@ -256,71 +306,101 @@ export class AiAssistantService {
         utterance.lang = 'es-ES';
         utterance.rate = 1.05;
         utterance.pitch = 1.0;
+        utterance.onend = () => {
+          if (this.currentUtterance === utterance) {
+            this.currentUtterance = null;
+          }
+          notifyDone();
+        };
+        utterance.onerror = () => {
+          if (this.currentUtterance === utterance) {
+            this.currentUtterance = null;
+          }
+          notifyDone();
+        };
 
         this.currentUtterance = utterance;
         window.speechSynthesis.cancel();
         window.speechSynthesis.speak(utterance);
-        console.log('[AiAssistant] Voz nativa iniciada.');
       };
 
       if (window.speechSynthesis.getVoices().length === 0) {
         window.speechSynthesis.onvoiceschanged = () => {
-          speak();
           window.speechSynthesis.onvoiceschanged = null;
+          speak();
         };
-        // Si las voces no cargan en 300ms, hablar con la voz por defecto igualmente
         setTimeout(() => {
-          if (this.currentUtterance === null) speak();
+          if (!started && sessionToken === this.ttsSessionToken) {
+            window.speechSynthesis.onvoiceschanged = null;
+            speak();
+          }
         }, 300);
       } else {
         speak();
       }
-    }
+    };
 
-    // Intentar upgrade con TTS externo en segundo plano (solo en producción)
-    // En desarrollo local, el servicio AI suele no estar corriendo, así que no perdemos tiempo
-    if (environment.aiServiceUrl.includes('run.app')) {
-      const aiServiceTtsUrl = `${environment.aiServiceUrl}/tts?text=${encodeURIComponent(texto)}`;
-      const audio = new Audio(aiServiceTtsUrl);
-      this.currentAudio = audio;
-
-      // Dar solo 2 segundos para que cargue; si no, la voz nativa ya está hablando
-      const upgradeTimeout = setTimeout(() => {
-        console.log('[AiAssistant] TTS externo demasiado lento, continuando con voz nativa.');
-        this.currentAudio = null;
-      }, 2000);
-
-      audio.addEventListener('canplaythrough', () => {
-        clearTimeout(upgradeTimeout);
-        // Detener voz nativa y usar la de mayor calidad
-        if ('speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
+    if (environment.production && environment.aiServiceUrl) {
+      this.ttsSub = this.http.get(`${environment.aiServiceUrl}/tts`, {
+        params: { text: texto },
+        responseType: 'blob'
+      }).subscribe({
+        next: (blob) => {
+          if (sessionToken !== this.ttsSessionToken) return;
+          if (!blob || blob.size === 0) {
+            speakWithSynthesis();
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          this.currentAudio = audio;
+          audio.onended = () => {
+            URL.revokeObjectURL(url);
+            if (this.currentAudio === audio) this.currentAudio = null;
+            notifyDone();
+          };
+          audio.onerror = () => {
+            URL.revokeObjectURL(url);
+            if (this.currentAudio === audio) this.currentAudio = null;
+            speakWithSynthesis();
+          };
+          audio.play().catch(() => {
+            URL.revokeObjectURL(url);
+            if (this.currentAudio === audio) this.currentAudio = null;
+            speakWithSynthesis();
+          });
+        },
+        error: () => {
+          if (sessionToken !== this.ttsSessionToken) return;
+          speakWithSynthesis();
         }
-        this.currentUtterance = null;
-        audio.play().catch(() => {
-          console.warn('[AiAssistant] No se pudo reproducir TTS externo.');
-          this.currentAudio = null;
-        });
-        console.log('[AiAssistant] Upgrade a TTS externo exitoso.');
-      }, { once: true });
-
-      audio.addEventListener('error', () => {
-        clearTimeout(upgradeTimeout);
-        this.currentAudio = null;
-        // La voz nativa ya está hablando, no hacer nada
-      }, { once: true });
+      });
+      return;
     }
+
+    speakWithSynthesis();
   }
 
   detenerHablar(): void {
+    this.ttsSessionToken++;
+    if (this.ttsSub) {
+      this.ttsSub.unsubscribe();
+      this.ttsSub = null;
+    }
     if (this.currentAudio) {
       try {
+        this.currentAudio.onended = null;
+        this.currentAudio.onerror = null;
         this.currentAudio.pause();
         this.currentAudio.src = '';
       } catch (e) {}
       this.currentAudio = null;
     }
-    this.currentUtterance = null;
+    if (this.currentUtterance) {
+      this.currentUtterance.onend = null;
+      this.currentUtterance.onerror = null;
+      this.currentUtterance = null;
+    }
     if ('speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();

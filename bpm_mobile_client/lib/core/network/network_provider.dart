@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'app_config.dart';
 
@@ -85,9 +86,67 @@ Map<String, dynamic>? decodeJwtClaims(String? token) {
   }
 }
 
+class TokenSecureStore {
+  TokenSecureStore._();
+
+  static const _storage = FlutterSecureStorage();
+  static const _tokenKey = 'smartflow_jwt_token';
+  static String? cachedToken;
+  static bool _hydrated = false;
+
+  static Future<void> hydrate() async {
+    String? token;
+    try {
+      token = await _storage.read(key: _tokenKey);
+    } catch (e) {
+      debugPrint('[TokenSecureStore] SecureStorage read no disponible: $e');
+    }
+
+    try {
+      final box = Hive.box('auth_box');
+      final legacyToken = box.get('token') as String?;
+      if ((token == null || token.isEmpty) && legacyToken != null && legacyToken.isNotEmpty) {
+        token = legacyToken;
+        await writeToken(token);
+      }
+      if (box.containsKey('token')) {
+        await box.delete('token');
+      }
+    } catch (e) {
+      debugPrint('[TokenSecureStore] Migración Hive auth_box omitida: $e');
+    }
+
+    cachedToken = (token != null && token.isNotEmpty) ? token : null;
+    _hydrated = true;
+  }
+
+  static Future<void> writeToken(String? token) async {
+    cachedToken = (token != null && token.isNotEmpty) ? token : null;
+    try {
+      if (cachedToken == null) {
+        await _storage.delete(key: _tokenKey);
+      } else {
+        await _storage.write(key: _tokenKey, value: cachedToken);
+      }
+    } catch (e) {
+      debugPrint('[TokenSecureStore] SecureStorage write no disponible: $e');
+    }
+    try {
+      if (Hive.isBoxOpen('auth_box')) {
+        await Hive.box('auth_box').delete('token');
+      }
+    } catch (_) {}
+  }
+}
+
+Future<void> hydrateSecureToken() => TokenSecureStore.hydrate();
+
 class AuthTokenNotifier extends Notifier<String?> {
   @override
   String? build() {
+    if (TokenSecureStore._hydrated || TokenSecureStore.cachedToken != null) {
+      return TokenSecureStore.cachedToken;
+    }
     try {
       final box = Hive.box('auth_box');
       return box.get('token') as String?;
@@ -99,20 +158,22 @@ class AuthTokenNotifier extends Notifier<String?> {
 
   void setToken(String? token) {
     state = token;
-    try {
-      final box = Hive.box('auth_box');
-      if (token == null) {
-        box.delete('token');
-      } else {
-        box.put('token', token);
-      }
-    } catch (e, s) {
-      debugPrint('[AuthTokenNotifier] Error saving token: $e\n$s');
-    }
+    TokenSecureStore.writeToken(token);
   }
 }
 
 final authTokenProvider = NotifierProvider<AuthTokenNotifier, String?>(() => AuthTokenNotifier());
+
+class SessionExpiredNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void markExpired() => state = true;
+  void reset() => state = false;
+}
+
+final sessionExpiredProvider =
+    NotifierProvider<SessionExpiredNotifier, bool>(() => SessionExpiredNotifier());
 
 class ClientIdNotifier extends Notifier<String?> {
   @override
@@ -123,7 +184,7 @@ class ClientIdNotifier extends Notifier<String?> {
       if (clienteId != null && clienteId.isNotEmpty) {
         return clienteId;
       }
-      final claims = decodeJwtClaims(box.get('token') as String?);
+      final claims = decodeJwtClaims(TokenSecureStore.cachedToken ?? (box.get('token') as String?));
       final extractedId = claims?['clienteId']?.toString();
       if (extractedId != null && extractedId.isNotEmpty) {
         box.put('clienteId', extractedId);
@@ -168,7 +229,7 @@ class UserProfileNotifier extends Notifier<UserProfile?> {
       }
 
       // Fallback para sesiones previas basadas solo en JWT
-      final claims = decodeJwtClaims(box.get('token') as String?);
+      final claims = decodeJwtClaims(TokenSecureStore.cachedToken ?? (box.get('token') as String?));
       if (claims != null) {
         return UserProfile(
           id: (claims['id'] ?? '').toString(),
@@ -229,6 +290,13 @@ final dioProvider = Provider<Dio>((ref) {
     onError: (DioException e, handler) {
       if (e.response?.statusCode == 401) {
         debugPrint('[HTTP] Sesión no autorizada (401) en ${e.requestOptions.path}');
+        final isLoginCall = e.requestOptions.path.contains('/auth/login');
+        if (!isLoginCall && ref.read(authTokenProvider) != null) {
+          ref.read(authTokenProvider.notifier).setToken(null);
+          ref.read(clientIdProvider.notifier).setClientId(null);
+          ref.read(userProfileProvider.notifier).setProfile(null);
+          ref.read(sessionExpiredProvider.notifier).markExpired();
+        }
       }
       return handler.next(e);
     },

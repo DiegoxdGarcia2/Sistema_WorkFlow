@@ -65,7 +65,7 @@ management:
         include: health,info,metrics,prometheus
   endpoint:
     health:
-      show-details: always
+      show-details: when-authorized
 
 redis:
   host: ${REDIS_HOST:localhost}
@@ -86,7 +86,7 @@ onlyoffice:
   enabled: ${ONLYOFFICE_ENABLED:true}
   server-url: ${ONLYOFFICE_SERVER_URL:http://localhost:8081}
   internal-server-url: ${ONLYOFFICE_INTERNAL_SERVER_URL:http://localhost:8081}
-  jwt-secret: ${ONLYOFFICE_JWT_SECRET:onlyoffice_dev_secret_local}
+  jwt-secret: ${ONLYOFFICE_JWT_SECRET:bpm_onlyoffice_jwt_secret_2026_super_seguro_12345}
   backend-internal-url: ${ONLYOFFICE_INTERNAL_BACKEND_URL:http://host.docker.internal:8080}
 
 # ═══ Stripe SaaS Billing Configuration ═══

@@ -74,7 +74,8 @@ export const FontSize = Extension.create({
 })
 export class EditorColaborativoComponent implements OnInit, OnDestroy {
   // Inputs usando la API de Angular 17+
-  tramiteId = input.required<string>();
+  tramiteId = input<string | undefined>(undefined);
+  colaborativoDocId = input<string | undefined>(undefined);
   readOnly = input<boolean>(false);
 
   // Outputs usando la API de Angular 17+
@@ -100,7 +101,15 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
   toastMsg = signal<string | null>(null);
   toastType = signal<'success' | 'error' | 'info'>('success');
   borradorBackend: DocumentoBorrador | null = null;
+  notaBackend: any | null = null;
   nombreBorrador = signal('Borrador de Trámite');
+
+  isNotaMode = computed(() => !!this.colaborativoDocId());
+  roomDocId = computed(() => {
+    const colabId = this.colaborativoDocId();
+    if (colabId) return colabId;
+    return this.tramiteId() || '';
+  });
 
   // Seguimiento de último editor y fecha de edición
   ultimoEditor = signal<string>('Cargando...');
@@ -157,12 +166,15 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.ydoc = new Y.Doc();
+    const activeDocId = this.roomDocId();
 
     // 1. Conectar WebSocket sala documento
-    this.colSvc.conectarDocRoom(this.tramiteId());
+    if (activeDocId) {
+      this.colSvc.conectarDocRoom(activeDocId);
+    }
 
     // 2. Crear el proveedor YjsStompProvider
-    this.provider = new YjsStompProvider(this.tramiteId(), this.ydoc, this.colSvc);
+    this.provider = new YjsStompProvider(activeDocId, this.ydoc, this.colSvc);
 
     const me = this.colSvc['getMe']();
 
@@ -270,7 +282,46 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
 
   async cargarDatosBorrador() {
     this.cargando.set(true);
+    const colabId = this.colaborativoDocId();
+    if (colabId) {
+      if (this.onlineSvc.isOnline()) {
+        this.colSvc.obtenerOCrearDocumentoColaborativo(colabId).subscribe({
+          next: (res) => {
+            this.notaBackend = res;
+            if (res?.titulo) {
+              this.nombreBorrador.set(res.titulo);
+            } else {
+              this.nombreBorrador.set('Notas Colaborativas');
+            }
+            if (res?.contenido) {
+              this.editor.commands.setContent(this.normalizeNoteContentForEditor(res.contenido));
+            }
+            if (res?.ultimoEditor) {
+              this.ultimoEditor.set(res.ultimoEditor);
+            }
+            if (res?.actualizadoEn) {
+              this.ultimoCambio.set(new Date(res.actualizadoEn));
+            }
+            this.actualizarContadores();
+            this.cargando.set(false);
+          },
+          error: (err) => {
+            console.error('Error cargando nota colaborativa desde el servidor', err);
+            this.showToast('Error al conectar con el servidor. Cargando local...', 'error');
+            this.cargarBorradorLocalFallback(`colab_${colabId}`);
+          }
+        });
+      } else {
+        this.cargarBorradorLocalFallback(`colab_${colabId}`);
+      }
+      return;
+    }
+
     const tramiteId = this.tramiteId();
+    if (!tramiteId) {
+      this.cargando.set(false);
+      return;
+    }
 
     if (this.onlineSvc.isOnline()) {
       this.draftSvc.getOrCreateDraft(tramiteId).subscribe({
@@ -352,7 +403,42 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
     const html = this.editor.getHTML();
     const yjsUpdate = Y.encodeStateAsUpdate(this.ydoc);
     const yjsBase64 = this.uint8ArrayToBase64(yjsUpdate);
+
+    const colabId = this.colaborativoDocId();
+    if (colabId) {
+      const localKey = `colab_${colabId}`;
+      this.tieneCambiosPendientes = false;
+      await this.offlineDb.saveDraft(localKey, html, yjsBase64);
+
+      if (this.onlineSvc.isOnline()) {
+        this.guardando.set(true);
+        try {
+          if (!this.notaBackend?.id) {
+            this.notaBackend = await firstValueFrom(
+              this.colSvc.obtenerOCrearDocumentoColaborativo(colabId)
+            );
+          }
+          const docId = this.notaBackend?.id || colabId;
+          const res = await firstValueFrom(
+            this.colSvc.guardarDocumentoColaborativo(docId, {
+              ...(this.notaBackend || {}),
+              titulo: this.nombreBorrador(),
+              contenido: html,
+            })
+          );
+          this.notaBackend = res;
+          this.guardando.set(false);
+        } catch (err) {
+          console.error('Error al guardar nota colaborativa en servidor', err);
+          this.tieneCambiosPendientes = true;
+          this.guardando.set(false);
+        }
+      }
+      return;
+    }
+
     const tramiteId = this.tramiteId();
+    if (!tramiteId) return;
 
     this.tieneCambiosPendientes = false; // Resetear antes de la llamada async para evitar duplicados en concurrencia
 
@@ -377,7 +463,43 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
   }
 
   async sincronizarDeltasOffline() {
+    const colabId = this.colaborativoDocId();
+    if (colabId) {
+      const localKey = `colab_${colabId}`;
+      const localNote = await this.offlineDb.getDraft(localKey);
+      if (!localNote) return;
+
+      this.cargando.set(true);
+      try {
+        const current = this.notaBackend?.id
+          ? this.notaBackend
+          : await firstValueFrom(this.colSvc.obtenerOCrearDocumentoColaborativo(colabId));
+        this.notaBackend = current;
+        const localBytes = this.base64ToUint8Array(localNote.estadoBinarioYjsBase64);
+        if (localBytes.length > 0) {
+          Y.applyUpdate(this.ydoc, localBytes, this.provider);
+        }
+        const html = this.editor.getHTML() || localNote.contenidoHtml;
+        const saved = await firstValueFrom(
+          this.colSvc.guardarDocumentoColaborativo(current.id, {
+            ...current,
+            titulo: this.nombreBorrador(),
+            contenido: html,
+          })
+        );
+        this.notaBackend = saved;
+        await this.offlineDb.removeDraft(localKey);
+        this.showToast('Nota offline sincronizada con el servidor', 'success');
+      } catch (err) {
+        console.error('Error al sincronizar nota offline', err);
+      } finally {
+        this.cargando.set(false);
+      }
+      return;
+    }
+
     const tramiteId = this.tramiteId();
+    if (!tramiteId) return;
     const localDraft = await this.offlineDb.getDraft(tramiteId);
     if (!localDraft) return;
 
@@ -498,8 +620,14 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
   }
 
   cargarAuditoria() {
+    const tramiteId = this.tramiteId();
+    if (!tramiteId || this.isNotaMode()) {
+      this.historialAuditoria.set([]);
+      this.cargandoAuditoria.set(false);
+      return;
+    }
     this.cargandoAuditoria.set(true);
-    this.draftSvc.getAuditLogs(this.tramiteId()).subscribe({
+    this.draftSvc.getAuditLogs(tramiteId).subscribe({
       next: (logs) => {
         this.historialAuditoria.set(logs);
         this.cargandoAuditoria.set(false);
@@ -595,14 +723,15 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
   }
 
   async publicarAS3() {
-    if (this.readOnly()) return;
+    const tramiteId = this.tramiteId();
+    if (this.readOnly() || !tramiteId || this.isNotaMode()) return;
     this.cargando.set(true);
     
     // Primero nos aseguramos de guardar los últimos cambios antes de compilar PDF en S3
     this.tieneCambiosPendientes = true;
     await this.guardarProgreso();
 
-    this.draftSvc.publicarAS3(this.tramiteId()).subscribe({
+    this.draftSvc.publicarAS3(tramiteId).subscribe({
       next: (res) => {
         this.cargando.set(false);
         this.showToast('Documento compilado y subido a S3 con éxito.', 'success');
@@ -622,6 +751,18 @@ export class EditorColaborativoComponent implements OnInit, OnDestroy {
     this.toastMsg.set(msg);
     this.toastType.set(type);
     setTimeout(() => this.toastMsg.set(null), 3000);
+  }
+
+  private normalizeNoteContentForEditor(content: string): string {
+    const trimmed = (content || '').trim();
+    if (!trimmed) return '<p></p>';
+    if (/<[a-z][\s\S]*>/i.test(trimmed)) {
+      return trimmed;
+    }
+    return trimmed
+      .split(/\n{2,}/)
+      .map((block) => `<p>${block.replace(/\n/g, '<br>')}</p>`)
+      .join('');
   }
 
   // Conversiones Base64

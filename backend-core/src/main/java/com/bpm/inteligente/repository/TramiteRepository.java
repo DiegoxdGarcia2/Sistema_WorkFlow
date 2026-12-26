@@ -21,5 +21,13 @@ public interface TramiteRepository extends MongoRepository<Tramite, String> {
     List<Tramite> findByClienteId(String clienteId);
 
     boolean existsByCodigoSeguimiento(String codigoSeguimiento);
+
+    List<Tramite> findByCodigoSeguimientoIgnoreCase(String codigoSeguimiento);
+
+    boolean existsByOfflineId(String offlineId);
+
+    long countByPoliticaIdAndEstadoIn(String politicaId, List<EstadoTramite> estados);
+
+    long countByTenantIdAndEstado(String tenantId, EstadoTramite estado);
 }
 

@@ -43,4 +43,11 @@ export class ArchivoService {
   getPreviewUrl(idOrKey: string): string {
     return `${this.baseUrl}/preview/${idOrKey}`;
   }
+
+  getDownloadTicket(target: string, mode: 'preview' | 'download' = 'preview'): Observable<{ url: string; dlToken: string; expiresInSeconds: number }> {
+    return this.http.get<{ url: string; dlToken: string; expiresInSeconds: number }>(
+      `${this.baseUrl}/download-ticket`,
+      { params: { target, mode } }
+    );
+  }
 }

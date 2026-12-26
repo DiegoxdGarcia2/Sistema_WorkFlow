@@ -8,9 +8,11 @@ import com.bpm.inteligente.util.FileMediaUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -21,6 +23,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -31,32 +36,125 @@ public class AuditService {
 
     private final AuditLogRepository repo;
     private final MongoTemplate mongoTemplate;
+    private final ConcurrentHashMap<String, ReentrantLock> tenantLocks = new ConcurrentHashMap<>();
 
     public void registrar(String tenantId, String usuarioId, String usuarioNombre,
                           String accion, String entidad, String entidadId, String detalle) {
-        Instant ts = Instant.now().truncatedTo(ChronoUnit.MILLIS);
-        Optional<AuditLog> ultimoOpt = tenantId != null
-                ? repo.findFirstByTenantIdAndCurrentHashIsNotNullOrderBySequenceNumberDescTimestampDesc(tenantId)
-                : Optional.empty();
+        String lockKey = tenantId != null ? tenantId : "__global__";
+        ReentrantLock localLock = tenantLocks.computeIfAbsent(lockKey, k -> new ReentrantLock());
+        localLock.lock();
+        String leaseOwner = UUID.randomUUID().toString();
+        boolean mongoLeaseAcquired = false;
+        try {
+            mongoLeaseAcquired = acquireChainLease(lockKey, leaseOwner);
+            Instant ts = Instant.now().truncatedTo(ChronoUnit.MILLIS);
 
-        long nextSeq = ultimoOpt.map(u -> (u.getSequenceNumber() != null ? u.getSequenceNumber() : 0L) + 1L).orElse(1L);
-        String prevHash = ultimoOpt.map(AuditLog::getCurrentHash).orElse(GENESIS_HASH);
-        String currentHash = calcularHashBloque(nextSeq, prevHash, tenantId, usuarioId, accion, entidad, entidadId, detalle, ts);
+            long nextSeq = 1L;
+            String prevHash = GENESIS_HASH;
+            boolean resolvedFromHead = false;
 
-        repo.save(AuditLog.builder()
-                .id(UUID.randomUUID().toString())
-                .tenantId(tenantId)
-                .usuarioId(usuarioId)
-                .usuarioNombre(usuarioNombre)
-                .accion(accion)
-                .entidad(entidad)
-                .entidadId(entidadId)
-                .detalle(detalle)
-                .sequenceNumber(nextSeq)
-                .prevHash(prevHash)
-                .currentHash(currentHash)
-                .timestamp(ts)
-                .build());
+            if (mongoTemplate != null && tenantId != null) {
+                try {
+                    Map<?, ?> head = mongoTemplate.findOne(
+                            Query.query(Criteria.where("_id").is(tenantId)),
+                            Map.class,
+                            "audit_chain_heads"
+                    );
+                    if (head != null && head.get("sequenceNumber") instanceof Number seqNum && head.get("lastHash") != null) {
+                        nextSeq = seqNum.longValue() + 1L;
+                        prevHash = String.valueOf(head.get("lastHash"));
+                        resolvedFromHead = true;
+                    }
+                } catch (Exception ignored) {}
+            }
+
+            if (!resolvedFromHead && tenantId != null) {
+                Optional<AuditLog> ultimoOpt = repo.findFirstByTenantIdAndCurrentHashIsNotNullOrderBySequenceNumberDescTimestampDesc(tenantId);
+                nextSeq = ultimoOpt.map(u -> (u.getSequenceNumber() != null ? u.getSequenceNumber() : 0L) + 1L).orElse(1L);
+                prevHash = ultimoOpt.map(AuditLog::getCurrentHash).orElse(GENESIS_HASH);
+            }
+
+            String currentHash = calcularHashBloque(nextSeq, prevHash, tenantId, usuarioId, accion, entidad, entidadId, detalle, ts);
+
+            repo.save(AuditLog.builder()
+                    .id(UUID.randomUUID().toString())
+                    .tenantId(tenantId)
+                    .usuarioId(usuarioId)
+                    .usuarioNombre(usuarioNombre)
+                    .accion(accion)
+                    .entidad(entidad)
+                    .entidadId(entidadId)
+                    .detalle(detalle)
+                    .sequenceNumber(nextSeq)
+                    .prevHash(prevHash)
+                    .currentHash(currentHash)
+                    .timestamp(ts)
+                    .build());
+
+            if (mongoTemplate != null && tenantId != null) {
+                try {
+                    mongoTemplate.upsert(
+                            Query.query(Criteria.where("_id").is(tenantId)),
+                            new Update().set("sequenceNumber", nextSeq).set("lastHash", currentHash),
+                            "audit_chain_heads"
+                    );
+                } catch (Exception ignored) {}
+            }
+        } finally {
+            if (mongoLeaseAcquired) {
+                releaseChainLease(lockKey, leaseOwner);
+            }
+            localLock.unlock();
+        }
+    }
+
+    private boolean acquireChainLease(String lockKey, String owner) {
+        if (mongoTemplate == null) return false;
+        Instant now = Instant.now();
+        Instant expires = now.plusSeconds(5);
+        for (int attempt = 0; attempt < 20; attempt++) {
+            try {
+                Query q = Query.query(new Criteria().andOperator(
+                        Criteria.where("_id").is("lease:" + lockKey),
+                        new Criteria().orOperator(
+                                Criteria.where("expiresAt").lte(now),
+                                Criteria.where("expiresAt").is(null)
+                        )
+                ));
+                Update u = new Update()
+                        .set("_id", "lease:" + lockKey)
+                        .set("owner", owner)
+                        .set("expiresAt", expires);
+                Map<?, ?> res = mongoTemplate.findAndModify(
+                        q, u, FindAndModifyOptions.options().upsert(true).returnNew(true), Map.class, "audit_chain_heads");
+                if (res == null) {
+                    return false; // mocked MongoTemplate returns null -> fall back cleanly
+                }
+                if (owner.equals(res.get("owner"))) {
+                    return true;
+                }
+            } catch (Exception e) {
+                return false;
+            }
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            now = Instant.now();
+            expires = now.plusSeconds(5);
+        }
+        return false;
+    }
+
+    private void releaseChainLease(String lockKey, String owner) {
+        if (mongoTemplate == null) return;
+        try {
+            mongoTemplate.remove(
+                    Query.query(Criteria.where("_id").is("lease:" + lockKey).and("owner").is(owner)),
+                    "audit_chain_heads");
+        } catch (Exception ignored) {}
     }
 
     public String calcularHashBloque(
@@ -181,17 +279,18 @@ public class AuditService {
         }
 
         if (usuarioNombre != null && !usuarioNombre.trim().isEmpty()) {
+            String safePattern = Pattern.quote(usuarioNombre.trim());
             Query userSearchQuery = new Query();
             userSearchQuery.addCriteria(Criteria.where("tenantId").is(tenantId));
             userSearchQuery.addCriteria(new Criteria().orOperator(
-                Criteria.where("email").regex(usuarioNombre.trim(), "i"),
-                Criteria.where("nombre").regex(usuarioNombre.trim(), "i"),
-                Criteria.where("apellido").regex(usuarioNombre.trim(), "i")
+                Criteria.where("email").regex(safePattern, "i"),
+                Criteria.where("nombre").regex(safePattern, "i"),
+                Criteria.where("apellido").regex(safePattern, "i")
             ));
             List<Usuario> foundUsers = mongoTemplate.find(userSearchQuery, Usuario.class);
             List<String> resolvedUserIds = foundUsers.stream().map(Usuario::getId).toList();
 
-            Criteria nameCriteria = Criteria.where("usuarioNombre").regex(usuarioNombre.trim(), "i");
+            Criteria nameCriteria = Criteria.where("usuarioNombre").regex(safePattern, "i");
             if (!resolvedUserIds.isEmpty()) {
                 query.addCriteria(new Criteria().orOperator(
                     nameCriteria,

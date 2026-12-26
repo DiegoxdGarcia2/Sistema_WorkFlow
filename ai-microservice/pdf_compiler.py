@@ -1,6 +1,9 @@
 import os
 import sys
+import ipaddress
 import logging
+import socket
+from urllib.parse import urlparse
 
 # Configure GTK DLL directory for WeasyPrint on Windows
 if sys.platform == 'win32':
@@ -14,9 +17,43 @@ if sys.platform == 'win32':
             os.environ['PATH'] = path + os.pathsep + os.environ.get('PATH', '')
             break
 
-from weasyprint import HTML, CSS
+from weasyprint import HTML, CSS, default_url_fetcher
 
 logger = logging.getLogger(__name__)
+
+
+def safe_weasyprint_url_fetcher(url: str, timeout: int = 5, ssl_context=None):
+    """Bloquea SSRF y acceso al sistema de archivos local durante compilación WeasyPrint."""
+    if not url:
+        raise ValueError("Empty URL in WeasyPrint fetcher")
+    lower = url.strip().lower()
+    if lower.startswith("data:"):
+        if lower.startswith("data:image/png") or lower.startswith("data:image/jpeg") or lower.startswith("data:image/webp") or lower.startswith("data:image/svg+xml"):
+            return default_url_fetcher(url, timeout=timeout, ssl_context=ssl_context)
+        raise ValueError(f"Blocked unsafe data URI scheme in WeasyPrint: {url[:40]}")
+
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"Blocked URL scheme '{scheme}' in WeasyPrint")
+
+    host = (parsed.hostname or "").lower()
+    if not host or host in ("localhost", "metadata.google.internal", "metadata", "169.254.169.254") or host.endswith(".local") or host.endswith(".internal"):
+        raise ValueError(f"Blocked private/metadata host '{host}' in WeasyPrint (SSRF)")
+
+    try:
+        addr_infos = socket.getaddrinfo(host, None)
+        for info in addr_infos:
+            ip_str = info[4][0]
+            ip_obj = ipaddress.ip_address(ip_str)
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved or ip_obj.is_unspecified:
+                raise ValueError(f"Blocked reserved/private IP '{ip_str}' for host '{host}' (SSRF)")
+    except ValueError:
+        raise
+    except Exception as ex:
+        raise ValueError(f"Cannot resolve host '{host}' in WeasyPrint: {ex}")
+
+    return default_url_fetcher(url, timeout=timeout, ssl_context=ssl_context)
 
 # CSS Paged Media premium para WeasyPrint (Estilo Corporativo Enterprise)
 CSS_ESTILOS = """
@@ -262,7 +299,7 @@ def compilar_html_a_pdf(
                         Documento Registrado Digitalmente
                     </div>
                     <div class="signature-box">
-                        <strong>Firma del Supervisor / Gerencia</strong><br/>
+                        <strong>Firma de Administración / Gerencia</strong><br/>
                         BPM Inteligente Enterprise Certificado
                     </div>
                 </div>
@@ -307,9 +344,9 @@ def compilar_html_a_pdf(
             else:
                 contenido_html += seal_html
 
-        # Compilar usando WeasyPrint
-        html = HTML(string=contenido_html)
-        css = CSS(string=CSS_ESTILOS)
+        # Compilar usando WeasyPrint con URL fetcher anti-SSRF
+        html = HTML(string=contenido_html, url_fetcher=safe_weasyprint_url_fetcher)
+        css = CSS(string=CSS_ESTILOS, url_fetcher=safe_weasyprint_url_fetcher)
 
         pdf_bytes = html.write_pdf(stylesheets=[css])
         logger.info("Compilación WeasyPrint completada con éxito.")

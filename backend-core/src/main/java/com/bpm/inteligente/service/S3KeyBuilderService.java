@@ -66,6 +66,40 @@ public class S3KeyBuilderService {
         return true;
     }
 
+    /**
+     * Resuelve el prefijo S3 canónico del tenant: tenants/{NombreTenantSanitizado}/.
+     */
+    public String resolveTenantPrefix(String tenantId) {
+        if (tenantId == null || tenantId.isBlank()) {
+            return null;
+        }
+        String tenantName = resolvetenantName(tenantId);
+        return "tenants/" + sanitize(tenantName) + "/";
+    }
+
+    /**
+     * Verifica que una clave S3 cruda pertenezca estrictamente al prefijo del tenant indicado.
+     */
+    public boolean isKeyOwnedByTenant(String key, String tenantId) {
+        if (key == null || key.isBlank() || tenantId == null || tenantId.isBlank()) {
+            return false;
+        }
+        String normalized = key.replace('\\', '/').replaceAll("^/+", "");
+        if (normalized.contains("..") || normalized.contains("\0")) {
+            return false;
+        }
+        String canonicalPrefix = resolveTenantPrefix(tenantId);
+        if (canonicalPrefix != null && normalized.startsWith(canonicalPrefix)) {
+            return true;
+        }
+        String idSanitizedPrefix = "tenants/" + sanitize(tenantId) + "/";
+        if (normalized.startsWith(idSanitizedPrefix)) {
+            return true;
+        }
+        String rawIdPrefix = "tenants/" + tenantId.trim() + "/";
+        return normalized.startsWith(rawIdPrefix);
+    }
+
     private String resolvetenantName(String tenantId) {
         if (tenantId == null || tenantId.isEmpty())
             return "sin-tenant";

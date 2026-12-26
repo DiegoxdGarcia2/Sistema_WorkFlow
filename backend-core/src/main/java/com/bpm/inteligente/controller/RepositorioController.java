@@ -31,11 +31,14 @@ public class RepositorioController {
     @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'FUNCIONARIO', 'DISENADOR')")
     public ResponseEntity<RepositorioDTO> getRepositorio(
             @RequestHeader(value = "X-Tenant-Id", required = false) String tenantIdHeader) {
-        
-        String tenantId = tenantIdHeader;
-        if (tenantId == null || tenantId.trim().isEmpty()) {
-            tenantId = TenantContext.getCurrentTenant();
+
+        String currentTenant = TenantContext.getCurrentTenant();
+        if (currentTenant != null && !currentTenant.isBlank()
+                && tenantIdHeader != null && !tenantIdHeader.isBlank()
+                && !Objects.equals(currentTenant, tenantIdHeader)) {
+            return ResponseEntity.status(403).build();
         }
+        String tenantId = (currentTenant != null && !currentTenant.isBlank()) ? currentTenant : tenantIdHeader;
 
         log.info("Consultando repositorio agrupado para tenant: {}", tenantId);
         

@@ -27,6 +27,9 @@ import java.util.Map;
 @CompoundIndex(name = "idx_depto_estado", def = "{'departamentoId': 1, 'estado': 1}")
 @CompoundIndex(name = "idx_depto_ejecutor_estado", def = "{'departamentoId': 1, 'ejecutadoPorId': 1, 'estado': 1}")
 @CompoundIndex(name = "idx_ejecutor_id_estado_completado", def = "{'ejecutadoPorId': 1, 'estado': 1, 'completadoEn': -1}")
+@CompoundIndex(name = "idx_reg_tenant_estado", def = "{'tenantId': 1, 'estado': 1}")
+@CompoundIndex(name = "idx_reg_estado_sla", def = "{'estado': 1, 'alertaSla100Emitida': 1}")
+@CompoundIndex(name = "idx_reg_tenant_completado", def = "{'tenantId': 1, 'completadoEn': -1}")
 public class RegistroActividad {
 
     @Id
@@ -70,6 +73,7 @@ public class RegistroActividad {
         private String tipo;
         private long tamano;
         private Instant subidoEn;
+        private String nombreRequisito;
     }
 
     @Builder.Default
@@ -90,4 +94,26 @@ public class RegistroActividad {
     private boolean alertaSla80Emitida = false;
     @Builder.Default
     private boolean alertaSla100Emitida = false;
+
+    // ── Fase 3: Engine Concurrency, Safety & BI Star Schema Snapshots ──
+    private Integer joinCycle;
+    @Builder.Default
+    private boolean fallbackEjecutado = false;
+    private String errorDetalle;
+    @Builder.Default
+    private boolean slaBreached = false;
+    private Instant slaBreachedAt;
+    private String escaladoA;
+
+    @Indexed
+    private String politicaId;
+    private String calleId;
+    @Builder.Default
+    private String prioridad = "NORMAL";
+    private Integer slaMinutosSnapshot;
+    private Double costoHoraSnapshotBs;
+    private Instant tomadoEn;
+    private Long duracionSegundos;
+    private Long tiempoEsperaSegundos;
+    private Boolean cumpleSla;
 }

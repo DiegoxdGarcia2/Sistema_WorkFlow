@@ -14,4 +14,6 @@ public interface PoliticaNegocioRepository extends MongoRepository<PoliticaNegoc
     boolean existsByTenantIdAndNombreAndVersion(String tenantId, String nombre, int version);
 
     long countByEstaActivaTrue();
+
+    long countByTenantIdAndEstaActivaTrue(String tenantId);
 }

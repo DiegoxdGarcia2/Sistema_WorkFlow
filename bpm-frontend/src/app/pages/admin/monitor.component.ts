@@ -8,6 +8,7 @@ import { finalize } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { DocumentoPreviewComponent } from '../../components/documento-preview/documento-preview.component';
 import { OnlyOfficeService } from '../../services/onlyoffice.service';
+import { ConfirmDialogService } from '../../services/confirm-dialog.service';
 
 @Component({
   selector: 'app-monitor',
@@ -321,6 +322,8 @@ export class MonitorComponent implements OnInit {
 
   totalPages = computed(() => Math.ceil(this.filteredTramites().length / this.itemsPerPage) || 1);
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   constructor(
     private auth: AuthService
   ) {}
@@ -438,7 +441,7 @@ export class MonitorComponent implements OnInit {
       error: (err) => {
         this.cancelingId.set(null);
         console.error('Error al cancelar:', err);
-        alert('Error al cancelar: ' + (err.status || 'Error de conexión'));
+        this.confirmDialog.alert('Error al cancelar: ' + (err.status || 'Error de conexión'), 'Error', 'danger');
       }
     });
   }

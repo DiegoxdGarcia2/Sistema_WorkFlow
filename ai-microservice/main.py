@@ -70,7 +70,16 @@ async def validate_api_secret(request: Request, call_next):
     if request.url.path == "/" or request.method == "OPTIONS":
         return await call_next(request)
 
-    if API_SECRET == "dev_secret_local_only":
+    env_mode = (os.getenv("ENVIRONMENT") or os.getenv("ENV") or "dev").strip().lower()
+    is_prod = env_mode in ("prod", "production")
+
+    if is_prod and (not API_SECRET or API_SECRET == "dev_secret_local_only"):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Misconfigured AI_API_SECRET for production environment"},
+        )
+
+    if not is_prod and API_SECRET == "dev_secret_local_only":
         return await call_next(request)
 
     secret = request.headers.get("X-API-Secret", "")

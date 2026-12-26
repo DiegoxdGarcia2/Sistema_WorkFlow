@@ -19,6 +19,7 @@ from app.schemas import (
 from ml_service import ejecutar_pipeline_completo, obtener_metricas_flowpulse
 
 router = APIRouter()
+_TRAIN_LOCK = asyncio.Lock()
 
 @router.get("/flowpulse/summary")
 async def get_flowpulse_summary(
@@ -133,6 +134,7 @@ def generate_docx_report(data: list, title: str, query: str, tenant_id: str, pol
 # PDF Generator helper
 def generate_pdf_report(data: list, title: str, query: str, tenant_id: str, politica_id: str, chart_image: str = None) -> io.BytesIO:
     from datetime import datetime
+    from xml.sax.saxutils import escape as xml_escape
     from reportlab.lib.pagesizes import letter
     from reportlab.lib import colors
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -182,9 +184,9 @@ def generate_pdf_report(data: list, title: str, query: str, tenant_id: str, poli
     story.append(Paragraph("BPM INTELIGENTE - REPORTE DE ANALÍTICA NLP", title_style))
     story.append(Paragraph(f"<b>Generado el:</b> {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S UTC')}", meta_style))
     if query:
-        story.append(Paragraph(f"<b>Consulta NLP:</b> {query}", meta_style))
+        story.append(Paragraph(f"<b>Consulta NLP:</b> {xml_escape(str(query))}", meta_style))
     if politica_id:
-        story.append(Paragraph(f"<b>Política de Negocio:</b> {politica_id}", meta_style))
+        story.append(Paragraph(f"<b>Política de Negocio:</b> {xml_escape(str(politica_id))}", meta_style))
     story.append(Spacer(1, 15))
 
     if chart_image and chart_image.startswith("data:image"):
@@ -209,7 +211,7 @@ def generate_pdf_report(data: list, title: str, query: str, tenant_id: str, poli
         hdr_row = []
         for k in keys:
             header_text = "Categoría / Agrupación" if k == "_id" else str(k).capitalize()
-            hdr_row.append(Paragraph(header_text, header_style))
+            hdr_row.append(Paragraph(xml_escape(header_text), header_style))
         table_data.append(hdr_row)
         
         for row in data:
@@ -222,7 +224,7 @@ def generate_pdf_report(data: list, title: str, query: str, tenant_id: str, poli
                     txt = json.dumps(val, ensure_ascii=False)
                 else:
                     txt = str(val)
-                row_row.append(Paragraph(txt, cell_style))
+                row_row.append(Paragraph(xml_escape(txt), cell_style))
             table_data.append(row_row)
             
         t = Table(table_data, repeatRows=1)
@@ -303,71 +305,77 @@ async def get_insights(politicaId: Optional[str] = None, tenantId: Optional[str]
 @router.post("/train")
 async def train_tf_models():
     """
-    Triggers retraining of TensorFlow models and reloads them in memory.
+    Triggers retraining of TensorFlow models and reloads them in memory (protegido contra concurrencia).
     """
-    try:
+    if _TRAIN_LOCK.locked():
+        raise HTTPException(status_code=409, detail="Ya existe un re-entrenamiento TensorFlow en ejecución.")
+
+    def _run_training_sync():
         import sys
         import os
-        
-        # Agregar el directorio de scripts al path si no está
+        import logging
+
         parent_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
         scripts_dir = os.path.join(parent_dir, "scripts")
         if scripts_dir not in sys.path:
             sys.path.append(scripts_dir)
-            
+
         from train_tf_model import extraer_datos, preparar_features, entrenar_modelos, exportar_artefactos
-        
-        import logging
+
         logging.info("🔄 Invocando re-entrenamiento de TensorFlow...")
         df_tramites, df_registros = extraer_datos()
         df_features = preparar_features(df_tramites, df_registros)
-        
+
         model_mo, autoencoder, scaler, le_depto, le_politica, le_actividad, metrics = entrenar_modelos(df_features)
         exportar_artefactos(model_mo, autoencoder, scaler, le_depto, le_politica, le_actividad)
-        
+
         import tensorflow as tf
         import tf2onnx
         import onnx
         import onnxruntime as ort
-        
+
         models_dir = os.path.join(parent_dir, "models")
         routing_onnx_path = os.path.join(models_dir, "routing_multi_output.onnx")
         anomaly_onnx_path = os.path.join(models_dir, "anomaly_autoencoder.onnx")
-        
+
         spec = (tf.TensorSpec((None, 6), tf.float32, name="input_features"),)
         routing_onnx, _ = tf2onnx.convert.from_keras(model_mo, input_signature=spec, opset=13)
         onnx.save(routing_onnx, routing_onnx_path)
-        
+
         anomaly_onnx, _ = tf2onnx.convert.from_keras(autoencoder, input_signature=spec, opset=13)
         onnx.save(anomaly_onnx, anomaly_onnx_path)
-        
+
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = 1
         sess_opts.inter_op_num_threads = 1
-        
+
         config.ort_routing_session = ort.InferenceSession(routing_onnx_path, sess_opts)
         config.ort_anomaly_session = ort.InferenceSession(anomaly_onnx_path, sess_opts)
-        
         config.ort_routing_input_name = config.ort_routing_session.get_inputs()[0].name
         config.ort_anomaly_input_name = config.ort_anomaly_session.get_inputs()[0].name
-        
+
         config.tf_preprocessing = {
             "scaler": scaler,
             "le_depto": le_depto,
             "le_politica": le_politica,
-            "le_actividad": le_actividad
+            "le_actividad": le_actividad,
         }
-        
-        logging.info("✅ Modelos Keras re-entrenados, convertidos a ONNX y recargados en caliente con éxito.")
-        return {
-            "status": "success", 
-            "message": "Keras models retrained, converted to ONNX, and hot-reloaded successfully.",
-            "metrics": metrics
-        }
-    except Exception as e:
-        import logging
-        logging.exception("Error en train_tf_models")
-        raise HTTPException(status_code=500, detail=f"Error durante re-entrenamiento: {str(e)}")
+        return metrics
+
+    async with _TRAIN_LOCK:
+        try:
+            metrics = await asyncio.to_thread(_run_training_sync)
+            return {
+                "status": "success",
+                "message": "Keras models retrained, converted to ONNX, and hot-reloaded successfully.",
+                "metrics": metrics,
+            }
+        except HTTPException:
+            raise
+        except Exception as e:
+            import logging
+            logging.exception("Error en train_tf_models")
+            raise HTTPException(status_code=500, detail=f"Error durante re-entrenamiento: {str(e)}")
 
 ALLOWED_ANALYTICS_COLLECTIONS = [
     "tramites",
@@ -375,42 +383,50 @@ ALLOWED_ANALYTICS_COLLECTIONS = [
     "clientes",
     "departamentos",
     "cargos",
-    "usuarios",
-    "audit_log",
     "politicas_negocio",
     "proyectos",
 ]
 
-NLP_SCHEMAS_INFO = """
-Colecciones reales disponibles en MongoDB (bpm_inteligente):
+BLOCKED_ANALYTICS_COLLECTIONS = {
+    "usuarios",
+    "bi_api_keys",
+    "bi_workspace_configs",
+    "audit_log",
+    "audit_logs",
+    "sync_dead_letters",
+}
 
-1. 'registros_actividad': Historial de ejecución de actividades/tareas. (NOTA: NO tiene campo politicaId; se relaciona con 'tramites' vía tramiteId).
-   - _id: string
-   - tramiteId: string (referencia a tramites._id)
-   - actividadId: string
-   - actividadNombre: string (nombre legible de la actividad)
-   - departamentoId: string (referencia a departamentos._id; usar $lookup para obtener departamentos.nombre)
-   - tenantId: string
+FORBIDDEN_MONGO_OPS = {
+    "$out", "$merge", "$write", "$eval", "$runcommand",
+    "$accumulator", "$function", "$where", "$currentop",
+    "$unionwith", "$graphlookup", "$documents", "$listlocalsessions", "$listsessions",
+}
+
+PII_SCRUB_KEYS = {
+    "password", "email", "correo", "telefono", "ci", "token",
+    "firmaelectronicadataurl", "hashfirma", "keyhash", "jwtsecret",
+    "resetpasswordtoken", "fcmtoken", "stripecustomerid", "stripesubscriptionid",
+}
+
+NLP_SCHEMAS_INFO = """
+Colecciones reales permitidas para analítica BI en MongoDB (bpm_inteligente):
+
+1. 'registros_actividad': Historial y snapshots BI de ejecución de tareas.
+   - _id: string, tramiteId: string, politicaId: string, calleId: string, tenantId: string
+   - actividadId: string, actividadNombre: string, departamentoId: string
    - estado: string ("HECHO", "EN_PROGRESO", "PENDIENTE", "CANCELADO")
-   - ejecutadoPor: string (nombre completo del funcionario)
-   - ejecutadoPorId: string (referencia a usuarios._id)
-   - asignadoEn: Date
-   - completadoEn: Date (null si aún no finaliza)
+   - prioridad: string ("NORMAL", "ALTA", "URGENTE"), ejecutadoPor: string
+   - asignadoEn: Date, tomadoEn: Date, completadoEn: Date
+   - duracionSegundos: number, tiempoEsperaSegundos: number, slaMinutosSnapshot: number, cumpleSla: boolean, slaBreached: boolean, costoHoraSnapshotBs: number
 
 2. 'tramites': Instancias de procesos/trámites.
-   - _id: string
-   - politicaId: string (referencia a politicas_negocio._id; usar $lookup para obtener politicas_negocio.nombre)
-   - tenantId: string
+   - _id: string, politicaId: string, tenantId: string
    - estado: string ("COMPLETADO", "EN_PROGRESO", "INICIADO", "CANCELADO")
-   - iniciadoEn: Date
-   - finalizadoEn: Date (null si no está completado)
-   - codigoSeguimiento: string
-   - clienteId: string
-   - documentoCliente: string
-   - clienteNombre: string
+   - slaBreached: boolean, iniciadoEn: Date, finalizadoEn: Date
+   - codigoSeguimiento: string, clienteId: string, clienteNombre: string
 
-3. 'clientes': Base de clientes (NO tiene politicaId).
-   - _id: string, tenantId: string, nombre: string, apellido: string, ci: string, correo: string, telefono: string, direccion: string, creadoEn: Date
+3. 'clientes': Solicitantes registrados (NO tiene politicaId).
+   - _id: string, tenantId: string, nombre: string, apellido: string, creadoEn: Date
 
 4. 'departamentos': Departamentos organizacionales (NO tiene politicaId).
    - _id: string, tenantId: string, nombre: string, codigo: string, ubicacion: string, presupuesto: number
@@ -418,18 +434,81 @@ Colecciones reales disponibles en MongoDB (bpm_inteligente):
 5. 'cargos': Escala salarial y cargos (NO tiene politicaId).
    - _id: ObjectId, tenantId: string, nombre: string, codigo: string, salarioBase: number, nivel: string
 
-6. 'usuarios': Personal y clientes registrados (NO tiene politicaId).
-   - _id: string, tenantId: string, nombre: string, apellido: string, email: string, rol: string ("ADMINISTRADOR", "DISENADOR", "FUNCIONARIO", "CLIENTE"), cargo: string, departamento: string, departamentoId: string, activo: boolean
-
-7. 'politicas_negocio': Definiciones de flujos/procesos.
+6. 'politicas_negocio': Definiciones de flujos/procesos.
    - _id: string/ObjectId, tenantId: string, proyectoId: string, nombre: string, version: number, estaActiva: boolean
 
-8. 'audit_log': Bitácora de auditoría del sistema (NO tiene politicaId).
-   - _id: string, tenantId: string, usuarioId: string, usuarioNombre: string, accion: string, entidad: string, detalle: string, timestamp: Date
-
-9. 'proyectos': Proyectos que agrupan procesos (NO tiene politicaId).
+7. 'proyectos': Proyectos que agrupan procesos (NO tiene politicaId).
    - _id: string, tenantId: string, nombre: string, responsable: string, estado: string
 """
+
+
+def _validate_and_rewrite_ast(node, tenant_id: Optional[str]):
+    """Inspecciona operadores peligrosos, bloquea colecciones restringidas e inyecta tenantId dentro de cada $lookup."""
+    if isinstance(node, list):
+        return [_validate_and_rewrite_ast(item, tenant_id) for item in node]
+    if isinstance(node, dict):
+        cleaned = {}
+        for k, v in node.items():
+            kl = str(k).strip().lower()
+            if kl in FORBIDDEN_MONGO_OPS:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Operador no permitido detectado en la agregación: {k}",
+                )
+            if kl == "$lookup" and isinstance(v, dict):
+                target_coll = str(v.get("from") or "").strip()
+                if not target_coll or target_coll in BLOCKED_ANALYTICS_COLLECTIONS or target_coll not in ALLOWED_ANALYTICS_COLLECTIONS or target_coll.startswith("system."):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Colección en $lookup no permitida: '{target_coll}'.",
+                    )
+                lookup_copy = dict(v)
+                nested_pipe = lookup_copy.get("pipeline")
+                if isinstance(nested_pipe, list):
+                    nested_pipe = _validate_and_rewrite_ast(nested_pipe, tenant_id)
+                else:
+                    nested_pipe = []
+                if tenant_id:
+                    nested_pipe = [{"$match": {"tenantId": tenant_id}}] + nested_pipe
+                lookup_copy["pipeline"] = nested_pipe
+                cleaned[k] = lookup_copy
+            else:
+                cleaned[k] = _validate_and_rewrite_ast(v, tenant_id)
+        return cleaned
+    return node
+
+
+def _scrub_pii(data):
+    """Elimina o enmascara campos sensibles PII antes de responder al cliente BI."""
+    if isinstance(data, list):
+        return [_scrub_pii(item) for item in data]
+    if isinstance(data, dict):
+        out = {}
+        for k, v in data.items():
+            if str(k).lower() in PII_SCRUB_KEYS:
+                continue
+            out[k] = _scrub_pii(v)
+        return out
+    return data
+
+
+def _recommend_chart_type(query: str, results: list) -> str:
+    low = (query or "").lower()
+    if any(w in low for w in ("embudo", "funnel", "etapa", "conversión", "conversion")):
+        return "funnel"
+    if any(w in low for w in ("calor", "heatmap", "matriz", "hora vs", "dia y hora")):
+        return "heatmap"
+    if any(w in low for w in ("correlación", "correlacion", "dispersión", "dispersion", "scatter", "vs")):
+        return "scatter"
+    if any(w in low for w in ("anillo", "donut", "dona", "participación", "participacion")):
+        return "donut"
+    if any(w in low for w in ("área", "area", "acumulado", "tendencia")):
+        return "area"
+    if any(w in low for w in ("pastel", "torta", "pie", "porcentaje", "distribución", "distribucion")):
+        return "pie"
+    if any(w in low for w in ("línea", "linea", "evolución", "evolucion", "diario", "mensual", "tiempo", "fecha")):
+        return "line"
+    return "bar"
 
 
 def _validate_and_scope_pipeline(
@@ -439,28 +518,25 @@ def _validate_and_scope_pipeline(
     tenant_id: Optional[str],
     politica_id: Optional[str],
 ) -> list:
-    """Validates collection allowlist, blocks destructive Mongo operators, and injects strict tenant/process isolation."""
-    if collection_name not in ALLOWED_ANALYTICS_COLLECTIONS:
+    """Validates collection allowlist, blocks destructive Mongo operators recursively, and injects strict tenant/process isolation."""
+    if collection_name in BLOCKED_ANALYTICS_COLLECTIONS or collection_name not in ALLOWED_ANALYTICS_COLLECTIONS:
         raise HTTPException(
             status_code=400,
             detail=f"Colección no permitida: {collection_name}. Las permitidas son: {ALLOWED_ANALYTICS_COLLECTIONS}",
         )
 
-    pipeline_str = json.dumps(pipeline).lower()
-    destructive_ops = ["$out", "$merge", "$write", "$eval", "$runcommand", "$accumulator", "$function"]
-    for op in destructive_ops:
-        if op in pipeline_str:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Operador no permitido detectado en la agregación: {op}",
-            )
+    tenant_id = (tenant_id or "").strip()
+    if not tenant_id:
+        raise HTTPException(status_code=400, detail="tenantId es obligatorio para ejecutar consultas analíticas.")
+
+    rewritten_pipeline = _validate_and_rewrite_ast(pipeline, tenant_id)
 
     scoped_pipeline = []
     stage_order = {
         "$match": 0, "$addFields": 1, "$set": 1, "$lookup": 2,
         "$unwind": 3, "$group": 4, "$project": 5, "$sort": 6, "$limit": 7,
     }
-    for stage in pipeline:
+    for stage in rewritten_pipeline:
         if not isinstance(stage, dict) or not stage:
             continue
         if len(stage) > 1:
@@ -468,33 +544,30 @@ def _validate_and_scope_pipeline(
                 scoped_pipeline.append({k: _sanitize_aggregation_node(stage[k])})
         else:
             scoped_pipeline.append({k: _sanitize_aggregation_node(v) for k, v in stage.items()})
-    if tenant_id or politica_id:
-        tenant_match: dict = {}
-        if tenant_id:
-            tenant_match["tenantId"] = tenant_id
 
-        if politica_id:
-            from bson import ObjectId
-            pol_val = {"$in": [politica_id, ObjectId(politica_id)]} if ObjectId.is_valid(politica_id) else politica_id
-            if collection_name == "tramites":
-                tenant_match["politicaId"] = pol_val
-            elif collection_name == "registros_actividad":
-                # registros_actividad no tiene politicaId; resolver tramiteIds reales de esa política
-                t_query = {"politicaId": pol_val}
-                if tenant_id:
-                    t_query["tenantId"] = tenant_id
-                matched_tids = [str(t["_id"]) for t in db["tramites"].find(t_query, {"_id": 1})]
-                tenant_match["tramiteId"] = {"$in": matched_tids}
+    tenant_match: dict = {"tenantId": tenant_id}
 
-        if tenant_match:
-            has_match = False
-            for stage in scoped_pipeline:
-                if isinstance(stage, dict) and "$match" in stage and isinstance(stage["$match"], dict):
-                    stage["$match"].update(tenant_match)
-                    has_match = True
-                    break
-            if not has_match:
-                scoped_pipeline.insert(0, {"$match": tenant_match})
+    if politica_id:
+        from bson import ObjectId
+        pol_val = {"$in": [politica_id, ObjectId(politica_id)]} if ObjectId.is_valid(politica_id) else politica_id
+        if collection_name == "tramites":
+            tenant_match["politicaId"] = pol_val
+        elif collection_name == "registros_actividad" and db is not None:
+            t_query = {"politicaId": pol_val, "tenantId": tenant_id}
+            matched_tids = [str(t["_id"]) for t in db["tramites"].find(t_query, {"_id": 1})]
+            tenant_match["tramiteId"] = {"$in": matched_tids}
+
+    scoped_pipeline.insert(0, {"$match": tenant_match})
+
+    has_stricter_limit = (
+        isinstance(scoped_pipeline[-1], dict)
+        and "$limit" in scoped_pipeline[-1]
+        and isinstance(scoped_pipeline[-1]["$limit"], (int, float))
+        and not isinstance(scoped_pipeline[-1]["$limit"], bool)
+        and 0 < scoped_pipeline[-1]["$limit"] <= 5000
+    )
+    if not has_stricter_limit:
+        scoped_pipeline.append({"$limit": 5000})
 
     return scoped_pipeline
 
@@ -646,6 +719,10 @@ async def nl_to_aggregation(req: NlToAggregationRequest):
     Traduce una consulta en lenguaje natural a un pipeline de agregación de MongoDB seguro,
     lo ejecuta directamente sobre la base de datos y retorna los resultados formateados.
     """
+    tenant_id = (req.tenantId or "").strip()
+    if not tenant_id:
+        raise HTTPException(status_code=400, detail="tenantId es obligatorio para ejecutar consultas analíticas.")
+
     if not groq_client:
         raise HTTPException(status_code=400, detail="Proveedor LLM no configurado.")
 
@@ -656,20 +733,22 @@ async def nl_to_aggregation(req: NlToAggregationRequest):
 
     try:
         collection_name, pipeline = await _generate_validated_plan(
-            db, req.query, req.tenantId, req.politicaId, req.history
+            db, req.query, tenant_id, req.politicaId, req.history
         )
 
         coll = db[collection_name]
 
         def execute_aggregation():
-            return list(coll.aggregate(pipeline))
+            return list(coll.aggregate(pipeline, maxTimeMS=10000))
 
         raw_results = await asyncio.to_thread(execute_aggregation)
-        serialized_results = _serialize_mongo_docs(raw_results)
+        serialized_results = _scrub_pii(_serialize_mongo_docs(raw_results))
+        chart_type = _recommend_chart_type(req.query, serialized_results)
 
         return {
             "collection": collection_name,
             "pipeline": pipeline,
+            "chartType": chart_type,
             "results": serialized_results
         }
 
@@ -686,6 +765,10 @@ async def export_report(req: ExportReportRequest):
     """
     Ejecuta una consulta NLP o descarga cruda parametrizada y la exporta a PDF, Word o Excel.
     """
+    tenant_id = (req.tenantId or "").strip()
+    if not tenant_id:
+        raise HTTPException(status_code=400, detail="tenantId es obligatorio para exportar reportes.")
+
     from database import get_db
     db = get_db()
     if db is None:
@@ -699,7 +782,7 @@ async def export_report(req: ExportReportRequest):
             if not groq_client:
                 raise HTTPException(status_code=400, detail="Proveedor LLM no configurado.")
             collection_name, pipeline = await _generate_validated_plan(
-                db, req.query, req.tenantId, req.politicaId
+                db, req.query, tenant_id, req.politicaId
             )
 
         if not collection_name or not pipeline:
@@ -707,13 +790,13 @@ async def export_report(req: ExportReportRequest):
 
         if req.collection and req.pipeline:
             pipeline = _validate_and_scope_pipeline(
-                db, collection_name, pipeline, req.tenantId, req.politicaId
+                db, collection_name, pipeline, tenant_id, req.politicaId
             )
 
         coll = db[collection_name]
 
         def execute_aggregation():
-            return list(coll.aggregate(pipeline))
+            return list(coll.aggregate(pipeline, maxTimeMS=10000))
 
         raw_results = await asyncio.to_thread(execute_aggregation)
 
@@ -723,7 +806,7 @@ async def export_report(req: ExportReportRequest):
                 detail="No se encontraron registros de datos para los criterios seleccionados."
             )
 
-        serialized_results = _serialize_mongo_docs(raw_results)
+        serialized_results = _scrub_pii(_serialize_mongo_docs(raw_results))
 
         cleaned_results = []
         for row in serialized_results:
@@ -749,11 +832,11 @@ async def export_report(req: ExportReportRequest):
             filename = f"reporte-{collection_name}-{DateNowStr()}.xlsx"
             media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         elif fmt == "docx":
-            file_stream = generate_docx_report(serialized_results, f"Reporte de {collection_name}", req.query, req.tenantId, req.politicaId, req.chartImage)
+            file_stream = generate_docx_report(serialized_results, f"Reporte de {collection_name}", req.query, tenant_id, req.politicaId, req.chartImage)
             filename = f"reporte-{collection_name}-{DateNowStr()}.docx"
             media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         elif fmt == "pdf":
-            file_stream = generate_pdf_report(serialized_results, f"Reporte de {collection_name}", req.query, req.tenantId, req.politicaId, req.chartImage)
+            file_stream = generate_pdf_report(serialized_results, f"Reporte de {collection_name}", req.query, tenant_id, req.politicaId, req.chartImage)
             filename = f"reporte-{collection_name}-{DateNowStr()}.pdf"
             media_type = "application/pdf"
         else:

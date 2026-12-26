@@ -22,4 +22,18 @@ public class SyncRequestDTO implements Serializable {
     private String documentoCliente;
     private String clienteNombre;
     private String offlineId;
+    private String tenantId;
+    private int retryCount = 0;
+
+    /** Constructor retrocompatible de 6 argumentos usado por tests unitarios */
+    public SyncRequestDTO(String politicaId, String usuarioId, String clienteId,
+                          String documentoCliente, String clienteNombre, String offlineId) {
+        this.politicaId = politicaId;
+        this.usuarioId = usuarioId;
+        this.clienteId = clienteId;
+        this.documentoCliente = documentoCliente;
+        this.clienteNombre = clienteNombre;
+        this.offlineId = offlineId;
+        this.retryCount = 0;
+    }
 }

@@ -51,6 +51,38 @@ String resolveDocumentDownloadUrl(
   throw ArgumentError('El archivo no cuenta con URL ni identificador de descarga.');
 }
 
+/// Extrae la clave S3/GridFS (`target`) para solicitar un ticket temporal firmado (`dl_token`).
+String? extractDocumentTargetKey(Map<String, dynamic> fileInfo) {
+  final rawUrl = (fileInfo['url'] ?? '').toString().trim();
+  for (final marker in const ['/archivos/download/', '/archivos/preview/']) {
+    final idx = rawUrl.indexOf(marker);
+    if (idx >= 0) {
+      final rawTail = rawUrl.substring(idx + marker.length).split('?').first;
+      if (rawTail.isNotEmpty) {
+        try {
+          return rawTail
+              .split('/')
+              .where((s) => s.isNotEmpty)
+              .map(Uri.decodeComponent)
+              .join('/');
+        } catch (_) {
+          return rawTail;
+        }
+      }
+    }
+  }
+  final rawId = (fileInfo['id'] ?? '').toString().trim();
+  return rawId.isNotEmpty ? rawId : null;
+}
+
+/// Adjunta o reemplaza el parámetro `dl_token` preservando el resto de la URL.
+String appendDownloadToken(String url, String token) {
+  final uri = Uri.parse(url);
+  final mergedParams = Map<String, String>.from(uri.queryParameters);
+  mergedParams['dl_token'] = token;
+  return uri.replace(queryParameters: mergedParams).toString();
+}
+
 /// Determina el tipo MIME adecuado para lanzar el visor nativo de Android.
 String resolveMimeType(String fileName) {
   final lower = fileName.trim().toLowerCase();
@@ -105,13 +137,63 @@ class DocumentViewerService {
     return null;
   }
 
-  /// Descarga los bytes del archivo desde `/api/archivos/download/...` (sin Authorization en redirect S3)
+  /// Obtiene una URL absoluta firmada con `dl_token` temporal desde `/api/archivos/download-ticket`.
+  Future<String> resolveSignedDownloadUrl(
+    Map<String, dynamic> fileInfo, {
+    String mode = 'preview',
+    String? apiBaseUrl,
+  }) async {
+    final fallbackUrl = resolveDocumentDownloadUrl(fileInfo, apiBaseUrl: apiBaseUrl);
+    final target = extractDocumentTargetKey(fileInfo);
+    if (target == null || target.isEmpty) {
+      return fallbackUrl;
+    }
+
+    var rawBase = (apiBaseUrl ?? AppConfig.apiUrl).trim();
+    while (rawBase.endsWith('/')) {
+      rawBase = rawBase.substring(0, rawBase.length - 1);
+    }
+    final origin = rawBase.endsWith('/api')
+        ? rawBase.substring(0, rawBase.length - 4)
+        : rawBase;
+
+    try {
+      final resp = await _authenticatedDio.get<dynamic>(
+        '/archivos/download-ticket',
+        queryParameters: {'target': target, 'mode': mode},
+      );
+      if (resp.data is Map) {
+        final data = Map<String, dynamic>.from(resp.data as Map);
+        final signedPathOrUrl =
+            (data['url'] ?? '').toString().trim().replaceAll(' ', '%20');
+        if (signedPathOrUrl.isNotEmpty) {
+          if (signedPathOrUrl.startsWith('http://') ||
+              signedPathOrUrl.startsWith('https://')) {
+            return signedPathOrUrl;
+          }
+          final cleanPath = signedPathOrUrl.startsWith('/')
+              ? signedPathOrUrl
+              : '/$signedPathOrUrl';
+          return '$origin$cleanPath';
+        }
+        final token = (data['dlToken'] ?? data['token'] ?? '').toString().trim();
+        if (token.isNotEmpty) {
+          return appendDownloadToken(fallbackUrl, token);
+        }
+      }
+    } catch (e) {
+      debugPrint('[DocumentViewerService] Fallback URL sin download-ticket: $e');
+    }
+    return fallbackUrl;
+  }
+
+  /// Descarga los bytes del archivo usando ticket temporal firmado (`dl_token`)
   /// y utiliza `/archivos/preview/...` autenticado como respaldo si hiciera falta.
   Future<Uint8List> downloadBytes({
     required Map<String, dynamic> fileInfo,
     void Function(double progress)? onProgress,
   }) async {
-    final downloadUrl = resolveDocumentDownloadUrl(fileInfo);
+    final downloadUrl = await resolveSignedDownloadUrl(fileInfo, mode: 'download');
     final cleanDio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 25),

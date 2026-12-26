@@ -16,7 +16,6 @@ import java.util.Set;
 @Slf4j
 @Controller
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 public class ColaboracionController {
 
     private final ColaboracionService colaboracionService;
@@ -63,6 +62,11 @@ public class ColaboracionController {
     @MessageMapping("/politica/{politicaId}/node-moved")
     public void nodeMoved(@DestinationVariable String politicaId, @Payload SocketMessageDTO message) {
         // Simplemente retransmitimos el movimiento a todos los demás en la sala
+        colaboracionService.publishToRoom(politicaId, message);
+    }
+
+    @MessageMapping("/politica/{politicaId}/cursor-moved")
+    public void cursorMoved(@DestinationVariable String politicaId, @Payload SocketMessageDTO message) {
         colaboracionService.publishToRoom(politicaId, message);
     }
 

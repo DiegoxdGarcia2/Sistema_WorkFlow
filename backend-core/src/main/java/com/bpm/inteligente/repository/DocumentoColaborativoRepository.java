@@ -14,4 +14,11 @@ public interface DocumentoColaborativoRepository extends MongoRepository<Documen
             String clienteNombre, 
             String departamentoId
     );
+
+    Optional<DocumentoColaborativo> findByTenantIdAndPoliticaNombreAndClienteNombreAndDepartamentoId(
+            String tenantId,
+            String politicaNombre,
+            String clienteNombre,
+            String departamentoId
+    );
 }

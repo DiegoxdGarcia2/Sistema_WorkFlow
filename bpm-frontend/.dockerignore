@@ -2,5 +2,9 @@ node_modules
 .git
 .angular
 .firebase
+.env
+.env.*
+proxy.conf.json
+*.pem
 *.log
 # dist/ is NOT ignored because it's required by the Dockerfile

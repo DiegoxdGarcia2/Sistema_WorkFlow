@@ -1,6 +1,14 @@
 .gcloudignore
 .git
 .gitignore
+.env
+.env.*
+cloudrun-env.yaml
+*env.yaml
+*.pem
+*.jks
+*firebase-service-account.json
+test_*.json
 target/
 uploads/
 .idea/

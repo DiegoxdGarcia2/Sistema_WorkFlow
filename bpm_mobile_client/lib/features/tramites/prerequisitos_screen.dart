@@ -177,8 +177,14 @@ class _PrerequisitosScreenState extends ConsumerState<PrerequisitosScreen> {
           mimeType: mimeType,
           fallbackUrl: downloadUrl,
         );
-        if (!opened && downloadUrl != null && downloadUrl.isNotEmpty) {
-          opened = await viewer.openUrlOnAndroid(downloadUrl);
+        if (!opened) {
+          final signedUrl = await viewer.resolveSignedDownloadUrl(
+            fileInfo,
+            mode: 'preview',
+          );
+          if (signedUrl.isNotEmpty) {
+            opened = await viewer.openUrlOnAndroid(signedUrl);
+          }
         }
         if (!opened && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

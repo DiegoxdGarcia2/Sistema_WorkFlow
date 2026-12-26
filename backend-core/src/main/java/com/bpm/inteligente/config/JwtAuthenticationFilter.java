@@ -46,14 +46,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             @NonNull FilterChain filterChain
     ) throws ServletException, IOException {
         final String authHeader = request.getHeader("Authorization");
-        final String queryToken = request.getParameter("access_token");
         final String jwt;
         final String userEmail;
 
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             jwt = authHeader.substring(7);
-        } else if (queryToken != null && !queryToken.isBlank()) {
-            jwt = queryToken;
         } else {
             filterChain.doFilter(request, response);
             return;

@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
@@ -14,6 +15,9 @@ import java.time.Instant;
 @NoArgsConstructor
 @AllArgsConstructor
 @Document(collection = "audit_log")
+@CompoundIndex(name = "idx_audit_tenant_ts", def = "{'tenantId': 1, 'timestamp': -1}")
+@CompoundIndex(name = "idx_audit_tenant_seq", def = "{'tenantId': 1, 'sequenceNumber': -1}")
+@CompoundIndex(name = "idx_audit_entidad", def = "{'entidad': 1, 'entidadId': 1, 'timestamp': -1}")
 public class AuditLog {
 
     @Id

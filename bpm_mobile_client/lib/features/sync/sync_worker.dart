@@ -16,11 +16,13 @@ final syncWorkerProvider = Provider<SyncWorker>((ref) {
 
 class SyncWorker {
   final Dio dio;
+  final Duration Function(int attempt)? retryDelayBuilder;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
+  final Map<String, String> _politicaNamesCache = {};
   bool _isSyncing = false;
   bool _isPulling = false;
 
-  SyncWorker(this.dio);
+  SyncWorker(this.dio, {this.retryDelayBuilder});
 
   void startListening() {
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen((results) {
@@ -66,14 +68,15 @@ class SyncWorker {
     }
 
     _isSyncing = true;
-    int consecutiveFailures = 0;
+    int batchNetworkFailures = 0;
     bool anySynced = false;
 
     try {
       for (final tramite in pendingTramites) {
         bool synced = false;
+        int attempts = 0;
 
-        while (!synced && consecutiveFailures < 3) {
+        while (!synced && attempts < 3) {
           try {
             final dto = SyncRequestDTO(
               politicaId: tramite.politicaId,
@@ -93,7 +96,7 @@ class SyncWorker {
               await tramite.save();
               anySynced = true;
               synced = true;
-              consecutiveFailures = 0;
+              batchNetworkFailures = 0;
             } else {
               throw DioException(
                 requestOptions: response.requestOptions,
@@ -103,25 +106,36 @@ class SyncWorker {
             }
           } on DioException catch (e) {
             if (_isNetworkOrServerError(e)) {
-              consecutiveFailures++;
-              if (consecutiveFailures >= 3) {
+              attempts++;
+              batchNetworkFailures++;
+              if (attempts >= 3) {
+                tramite.syncStatus = 'ERROR';
+                await tramite.save();
                 break;
               }
-              final delaySeconds = 2 * (1 << (consecutiveFailures - 1));
-              await Future.delayed(Duration(seconds: delaySeconds));
+              final delay = retryDelayBuilder != null
+                  ? retryDelayBuilder!(attempts)
+                  : Duration(seconds: 2 * (1 << (attempts - 1)));
+              if (delay > Duration.zero) {
+                await Future.delayed(delay);
+              }
             } else {
               debugPrint(
                 '[SyncWorker] Error de validación (${e.response?.statusCode}) en ${tramite.offlineId}: ${e.message}',
               );
-              synced = true;
+              tramite.syncStatus = 'ERROR';
+              await tramite.save();
+              break;
             }
           } catch (e) {
             debugPrint('[SyncWorker] Error inesperado en ${tramite.offlineId}: $e');
-            synced = true;
+            tramite.syncStatus = 'ERROR';
+            await tramite.save();
+            break;
           }
         }
 
-        if (consecutiveFailures >= 3) {
+        if (batchNetworkFailures >= 3) {
           break;
         }
       }
@@ -131,6 +145,24 @@ class SyncWorker {
 
     if (anySynced) {
       await pullTramites();
+    }
+  }
+
+  Future<void> retryFailedTramite(TramiteModel tramite) async {
+    tramite.syncStatus = 'PENDING';
+    await tramite.save();
+    await pushPendingTramites();
+  }
+
+  Future<void> discardFailedTramite(TramiteModel tramite) async {
+    if (tramite.isInBox) {
+      await tramite.delete();
+      return;
+    }
+    final box = Hive.box<TramiteModel>('tramites_box');
+    final keysToDelete = box.keys.where((k) => box.get(k)?.offlineId == tramite.offlineId).toList();
+    if (keysToDelete.isNotEmpty) {
+      await box.deleteAll(keysToDelete);
     }
   }
 
@@ -161,8 +193,10 @@ class SyncWorker {
         final List<dynamic> data = response.data as List<dynamic>;
         final box = Hive.box<TramiteModel>('tramites_box');
 
-        // Preservar trámites pendientes locales offline
-        final pendingTramites = box.values.where((t) => t.syncStatus == 'PENDING').toList();
+        // Preservar trámites pendientes y con error de sincronización locales offline
+        final pendingTramites = box.values
+            .where((t) => t.syncStatus == 'PENDING' || t.syncStatus == 'ERROR')
+            .toList();
         await box.clear();
 
         for (final pending in pendingTramites) {
@@ -184,9 +218,18 @@ class SyncWorker {
           final rawCodigo = t['codigoSeguimiento']?.toString();
           final codigo = (rawCodigo != null && rawCodigo.isNotEmpty) ? rawCodigo : id;
 
+          final rawPoliticaId = (t['politicaId'] ?? '').toString().trim();
+          final rawPoliticaNombre = (t['politicaNombre'] ?? '').toString().trim();
+          final politicaId = rawPoliticaId.isNotEmpty
+              ? rawPoliticaId
+              : (rawPoliticaNombre.isNotEmpty ? rawPoliticaNombre : 'Trámite BPM');
+          if (rawPoliticaId.isNotEmpty && rawPoliticaNombre.isNotEmpty) {
+            _politicaNamesCache[rawPoliticaId] = rawPoliticaNombre;
+          }
+
           final model = TramiteModel(
             id: id,
-            politicaId: (t['politicaNombre'] ?? t['politicaId'] ?? 'Trámite BPM').toString(),
+            politicaId: politicaId,
             usuarioId: (t['clienteId'] ?? '').toString(),
             clienteId: (t['clienteId'] ?? '').toString(),
             tenantId: (t['tenantId'] ?? '').toString(),
@@ -265,18 +308,15 @@ class SyncWorker {
       }
     } catch (_) {}
 
-    return [
-      {
-        'id': 'Instalación de Medidor Eléctrico',
-        'nombre': 'Instalación de Medidor Eléctrico',
-        'descripcion': 'Solicitud estándar offline de nueva acometida o medidor.',
-        'requisitosIniciales': <String>[],
-      },
-    ];
+    return const [];
   }
 
   /// Resuelve el nombre amigable de una política a partir del caché local en Hive.
   String resolvePolicyDisplayName(String politicaIdOrName) {
+    final cachedName = _politicaNamesCache[politicaIdOrName];
+    if (cachedName != null && cachedName.isNotEmpty) {
+      return cachedName;
+    }
     for (final p in getCachedPoliticas()) {
       if (p['id']?.toString() == politicaIdOrName) {
         final nombre = p['nombre']?.toString();

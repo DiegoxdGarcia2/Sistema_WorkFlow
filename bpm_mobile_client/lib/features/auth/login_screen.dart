@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/network/app_config.dart';
 import '../../core/network/network_provider.dart';
 import '../../core/theme/smartflow_theme.dart';
 import '../../core/widgets/smartflow_logo.dart';
@@ -22,8 +24,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   bool _obscureText = true;
   bool _isLoading = false;
-  final TextEditingController _emailController = TextEditingController(text: _demoEmail);
-  final TextEditingController _passwordController = TextEditingController(text: _demoPass);
+  final TextEditingController _emailController = TextEditingController(text: kDebugMode ? _demoEmail : '');
+  final TextEditingController _passwordController = TextEditingController(text: kDebugMode ? _demoPass : '');
 
   @override
   void initState() {
@@ -155,14 +157,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           color: SmartFlowColors.bluePrimary.withValues(alpha: 0.45),
                         ),
                       ),
-                      child: const Row(
+                      child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.cloud_done_rounded, size: 14, color: SmartFlowColors.orangeLight),
-                          SizedBox(width: 6),
+                          const Icon(Icons.cloud_done_rounded, size: 14, color: SmartFlowColors.orangeLight),
+                          const SizedBox(width: 6),
                           Text(
-                            'SmartFlow Cloud · Producción',
-                            style: TextStyle(
+                            AppConfig.useProd ? 'Cloud Run · Producción' : 'Desarrollo Local',
+                            style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -227,19 +229,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                   ),
                                 ),
                               ),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton(
-                                  onPressed: () {
-                                    _emailController.text = _demoEmail;
-                                    _passwordController.text = _demoPass;
-                                  },
-                                  child: const Text(
-                                    'Usar credenciales demo',
-                                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                              if (kDebugMode)
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed: () {
+                                      _emailController.text = _demoEmail;
+                                      _passwordController.text = _demoPass;
+                                    },
+                                    child: const Text(
+                                      'Usar credenciales demo',
+                                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                    ),
                                   ),
                                 ),
-                              ),
                               const SizedBox(height: 8),
                               ElevatedButton.icon(
                                 style: ElevatedButton.styleFrom(

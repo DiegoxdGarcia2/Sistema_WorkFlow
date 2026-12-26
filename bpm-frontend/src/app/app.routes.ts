@@ -77,4 +77,8 @@ export const routes: Routes = [
     path: 'tracking/:id',
     loadComponent: () => import('./pages/tracking/tracking.component').then(m => m.TrackingComponent),
   },
+  {
+    path: '**',
+    loadComponent: () => import('./pages/not-found/not-found.component').then(m => m.NotFoundComponent),
+  },
 ];

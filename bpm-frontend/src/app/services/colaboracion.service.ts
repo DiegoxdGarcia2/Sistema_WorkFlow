@@ -452,4 +452,12 @@ export class ColaboracionService {
   obtenerEditoresActivos(docId: string): Observable<ColaboradorDTO[]> {
     return this.http.get<ColaboradorDTO[]>(`${environment.apiUrl}/colaboracion/documento/${docId}/colaboradores`);
   }
+
+  obtenerOCrearDocumentoColaborativo(documentoId: string): Observable<any> {
+    return this.http.get<any>(`${environment.apiUrl}/documentos-colaborativos/${documentoId}`);
+  }
+
+  guardarDocumentoColaborativo(id: string, doc: { titulo?: string; contenido: string; [key: string]: any }): Observable<any> {
+    return this.http.put<any>(`${environment.apiUrl}/documentos-colaborativos/${id}`, doc);
+  }
 }

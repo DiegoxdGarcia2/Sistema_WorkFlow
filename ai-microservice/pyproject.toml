@@ -1,0 +1,14 @@
+[project]
+name = "smartflow-ai-microservice"
+version = "3.0.0"
+description = "Microservicio IA/ML para SmartFlow BPM"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

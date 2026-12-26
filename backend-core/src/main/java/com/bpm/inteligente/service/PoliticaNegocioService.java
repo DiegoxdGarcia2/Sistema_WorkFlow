@@ -1,25 +1,32 @@
 package com.bpm.inteligente.service;
 
+import com.bpm.inteligente.config.TenantContext;
 import com.bpm.inteligente.domain.Actividad;
 import com.bpm.inteligente.domain.Calle;
 import com.bpm.inteligente.domain.PoliticaNegocio;
 import com.bpm.inteligente.domain.Transicion;
+import com.bpm.inteligente.domain.enums.EstadoTramite;
 import com.bpm.inteligente.domain.enums.TipoActividad;
 import com.bpm.inteligente.domain.enums.TipoRuta;
 import com.bpm.inteligente.exception.BusinessRuleException;
+import com.bpm.inteligente.exception.ConflictException;
 import com.bpm.inteligente.exception.ResourceNotFoundException;
 import com.bpm.inteligente.repository.PoliticaNegocioRepository;
 import com.bpm.inteligente.repository.TenantRepository;
+import com.bpm.inteligente.repository.TramiteRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -29,6 +36,12 @@ public class PoliticaNegocioService {
     private final PoliticaNegocioRepository politicaRepo;
     private final TenantRepository tenantRepo;
     private final SubscriptionQuotaService quotaService;
+
+    @Autowired(required = false)
+    private TramiteRepository tramiteRepo;
+
+    @Autowired(required = false)
+    private AuditService auditService;
 
     /**
      * Crea una nueva política. Si viene vacía (sin calles/actividades),
@@ -75,6 +88,7 @@ public class PoliticaNegocioService {
     @CacheEvict(value = {"politicas", "politicas_por_tenant", "politicas_activas_por_tenant"}, allEntries = true)
     public PoliticaNegocio actualizar(String politicaId, PoliticaNegocio datosActualizados) {
         PoliticaNegocio existente = buscarPorId(politicaId);
+        validarTenantContext(existente);
 
         if (existente.isEstaActiva()) {
             throw new BusinessRuleException(
@@ -99,6 +113,7 @@ public class PoliticaNegocioService {
     @CacheEvict(value = {"politicas", "politicas_por_tenant", "politicas_activas_por_tenant"}, allEntries = true)
     public PoliticaNegocio activar(String politicaId) {
         PoliticaNegocio politica = buscarPorId(politicaId);
+        validarTenantContext(politica);
         quotaService.validarActivacionPolitica(politica.getTenantId(), politica.getNombre());
         validarEstructuraGrafo(politica);
 
@@ -130,11 +145,45 @@ public class PoliticaNegocioService {
     @Transactional
     @CacheEvict(value = {"politicas", "politicas_por_tenant", "politicas_activas_por_tenant"}, allEntries = true)
     public void eliminar(String politicaId, boolean force) {
+        eliminar(politicaId, force, null, false);
+    }
+
+    @Transactional
+    @CacheEvict(value = {"politicas", "politicas_por_tenant", "politicas_activas_por_tenant"}, allEntries = true)
+    public void eliminar(String politicaId, boolean force, String confirmHeader, boolean isAdmin) {
         PoliticaNegocio politica = buscarPorId(politicaId);
+        validarTenantContext(politica);
         if (politica.isEstaActiva() && !force) {
             throw new BusinessRuleException("No se puede eliminar una política activa. Use la opción de forzar eliminación.");
         }
+        if (tramiteRepo != null) {
+            long activos = tramiteRepo.countByPoliticaIdAndEstadoIn(
+                    politicaId, List.of(EstadoTramite.INICIADO, EstadoTramite.EN_PROGRESO));
+            if (activos > 0) {
+                String expectedConfirm = "DELETE_ACTIVE_" + politicaId;
+                if (!isAdmin || !expectedConfirm.equals(confirmHeader)) {
+                    throw new ConflictException(
+                            "No se puede eliminar la política '" + politica.getNombre() + "' porque tiene "
+                                    + activos + " trámites activos en curso. Desactívala o confirma como ADMINISTRADOR.");
+                }
+            }
+        }
         politicaRepo.deleteById(politicaId);
+        if (auditService != null) {
+            String actor = TenantContext.getCurrentUserId() != null ? TenantContext.getCurrentUserId() : "sistema";
+            auditService.registrar(politica.getTenantId(), actor, actor,
+                    politica.isEstaActiva() ? "ELIMINAR_POLITICA_ACTIVA" : "ELIMINAR_POLITICA",
+                    "PoliticaNegocio", politicaId,
+                    "Eliminada política '" + politica.getNombre() + "' (force=" + force + ")");
+        }
+    }
+
+    private void validarTenantContext(PoliticaNegocio politica) {
+        String currentTenant = TenantContext.getCurrentTenant();
+        if (currentTenant != null && !currentTenant.isBlank()
+                && !Objects.equals(currentTenant, politica.getTenantId())) {
+            throw new AccessDeniedException("Acceso denegado: La política pertenece a otro tenant.");
+        }
     }
 
     @Cacheable(value = "politicas", key = "#id")

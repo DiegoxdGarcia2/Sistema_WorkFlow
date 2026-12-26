@@ -16,12 +16,16 @@ import com.bpm.inteligente.config.TenantContext;
 import com.bpm.inteligente.service.OnlyOfficeService;
 import com.bpm.inteligente.service.S3StorageService;
 import com.bpm.inteligente.service.S3KeyBuilderService;
+import com.bpm.inteligente.service.SignedDownloadTokenService;
 import com.bpm.inteligente.domain.DocumentoVersionado;
 import com.bpm.inteligente.domain.RegistroActividad;
 import com.bpm.inteligente.domain.Usuario;
 import com.bpm.inteligente.repository.DocumentoVersionadoRepository;
 import com.bpm.inteligente.repository.RegistroActividadRepository;
 import com.bpm.inteligente.util.FileMediaUtils;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import com.bpm.inteligente.domain.Tramite;
 import com.bpm.inteligente.repository.TramiteRepository;
@@ -43,10 +47,13 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.web.util.UriUtils;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/archivos")
 public class ArchivoController {
@@ -62,6 +69,9 @@ public class ArchivoController {
     private final DocumentoPermissionService permissionService;
     private final com.bpm.inteligente.service.SubscriptionQuotaService quotaService;
     private final OnlyOfficeService onlyOfficeService;
+
+    @Autowired(required = false)
+    private SignedDownloadTokenService downloadTokenService;
 
     public ArchivoController(
             S3StorageService s3StorageService,
@@ -85,6 +95,7 @@ public class ArchivoController {
     }
 
     @PostMapping("/upload")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> upload(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "tramiteId", required = false) String tramiteId,
@@ -99,7 +110,8 @@ public class ArchivoController {
                 return ResponseEntity.badRequest().body("El archivo supera el límite de tamaño permitido de 100MB.");
             }
             if (!FileMediaUtils.isAllowedUploadExtension(originalName)) {
-                return ResponseEntity.badRequest().body("Formato de archivo no permitido. Se aceptan PDF, Office (Word, Excel, PowerPoint), imágenes y videos.");
+                return ResponseEntity.badRequest().body(
+                        "Formato de archivo no permitido. Se aceptan PDF, Office (Word, Excel, PowerPoint), imágenes y videos.");
             }
             if (usuario != null && usuario.getTenantId() != null) {
                 quotaService.validarSubidaStorage(usuario.getTenantId(), file.getSize());
@@ -109,15 +121,27 @@ public class ArchivoController {
             if (tramiteId != null && !tramiteId.trim().isEmpty()) {
                 Optional<Tramite> tramiteOpt = tramiteRepository.findById(tramiteId);
                 if (tramiteOpt.isPresent()) {
-                    key = s3KeyBuilder.buildKey(tramiteOpt.get(), "v1_" + originalName);
+                    Tramite tramite = tramiteOpt.get();
+                    if (usuario != null) {
+                        if (!Objects.equals(tramite.getTenantId(), usuario.getTenantId())) {
+                            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("El trámite pertenece a otro tenant.");
+                        }
+                        if (usuario.getRol() == com.bpm.inteligente.domain.enums.RolUsuario.CLIENTE
+                                && !Objects.equals(tramite.getClienteId(), usuario.getClienteId())) {
+                            return ResponseEntity.status(HttpStatus.FORBIDDEN).body("No autorizado para subir archivos a este trámite.");
+                        }
+                    }
+                    key = s3KeyBuilder.buildKey(tramite, "v1_" + originalName);
                 }
             }
             if (key == null) {
                 String resolvedTenantId = (usuario != null && usuario.getTenantId() != null)
                         ? usuario.getTenantId()
                         : TenantContext.getCurrentTenant();
-                String safeOrig = (originalName != null && !originalName.isBlank()) ? originalName : ("archivo" + dotExt);
-                String folder = (tramiteId != null && !tramiteId.trim().isEmpty()) ? ("tramite_" + tramiteId) : "prerrequisitos_temporales";
+                String safeOrig = (originalName != null && !originalName.isBlank()) ? originalName
+                        : ("archivo" + dotExt);
+                String folder = (tramiteId != null && !tramiteId.trim().isEmpty()) ? ("tramite_" + tramiteId)
+                        : "prerrequisitos_temporales";
                 key = s3KeyBuilder.buildGeneralKey(resolvedTenantId, folder,
                         UUID.randomUUID().toString().substring(0, 8) + "_" + safeOrig);
             }
@@ -156,12 +180,13 @@ public class ArchivoController {
     }
 
     @PostMapping("/upload-cliente")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> uploadCliente(
             @RequestParam("file") MultipartFile file,
             @RequestParam("tramiteId") String tramiteId,
             @AuthenticationPrincipal Usuario usuario) {
+        log.info("Iniciando subida de cliente para tramiteId: {}, archivo: {}", tramiteId, file.getOriginalFilename());
         String originalName = file.getOriginalFilename();
-        System.out.println("📤 Iniciando subida de cliente para tramiteId: " + tramiteId + ", archivo: " + originalName);
         try {
             if (file.getSize() > MAX_FILE_BYTES) {
                 return ResponseEntity.badRequest().body("El archivo supera el límite de tamaño permitido de 100MB.");
@@ -172,6 +197,16 @@ public class ArchivoController {
 
             Tramite tramite = tramiteRepository.findById(tramiteId)
                     .orElseThrow(() -> new ResourceNotFoundException("Tramite", "id", tramiteId));
+            if (usuario != null) {
+                if (!java.util.Objects.equals(tramite.getTenantId(), usuario.getTenantId())) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("El trámite pertenece a otro tenant.");
+                }
+                if (usuario.getRol() == com.bpm.inteligente.domain.enums.RolUsuario.CLIENTE
+                        && !java.util.Objects.equals(tramite.getClienteId(), usuario.getClienteId())) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("No autorizado para subir archivos a este trámite.");
+                }
+            }
+            quotaService.validarSubidaStorage(tramite.getTenantId(), file.getSize());
             String key = s3KeyBuilder.buildKey(tramite, "v1_" + originalName);
             String resolvedMime = FileMediaUtils.resolveContentType(originalName, file.getContentType());
 
@@ -205,13 +240,56 @@ public class ArchivoController {
         }
     }
 
+    @GetMapping("/download-ticket")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> createDownloadTicket(
+            @RequestParam("target") String target,
+            @RequestParam(value = "mode", defaultValue = "download") String mode,
+            @AuthenticationPrincipal Usuario usuario) {
+        if (target == null || target.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Parámetro target obligatorio."));
+        }
+        String cleanTarget = target.trim();
+        Optional<DocumentoVersionado> docOpt = documentoRepository.findById(cleanTarget);
+        String tenantId = usuario != null ? usuario.getTenantId() : TenantContext.getCurrentTenant();
+        if (docOpt.isPresent()) {
+            DocumentoVersionado doc = docOpt.get();
+            if (usuario != null && !permissionService.hasPermission(doc, usuario, "READ")) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", "Acceso denegado a este documento."));
+            }
+            tenantId = doc.getTenantId();
+        } else {
+            if (tenantId == null || tenantId.isBlank() || !s3KeyBuilder.isKeyOwnedByTenant(cleanTarget, tenantId)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("message", "Acceso denegado: la clave S3 no pertenece a su tenant."));
+            }
+        }
+        String token = downloadTokenService.createToken(cleanTarget, tenantId);
+        String prefix = "preview".equalsIgnoreCase(mode) ? "/api/archivos/preview/" : "/api/archivos/download/";
+        String encodedTarget = encodePathSegments(cleanTarget);
+        return ResponseEntity.ok(Map.of(
+                "url", prefix + encodedTarget + "?dl_token=" + token,
+                "dlToken", token,
+                "expiresInSeconds", 300
+        ));
+    }
+
     /**
-     * Endpoint de previsualización inline para PDF, imágenes y video (sirve bytes directos con MIME real).
+     * Endpoint de previsualización inline para PDF, imágenes y video (requiere JWT o dl_token firmado).
      */
     @GetMapping("/preview/**")
-    public ResponseEntity<?> preview(HttpServletRequest request, @AuthenticationPrincipal Usuario usuario) {
+    public ResponseEntity<?> preview(
+            HttpServletRequest request,
+            @RequestParam(value = "dl_token", required = false) String dlToken,
+            @AuthenticationPrincipal Usuario usuario) {
         try {
-            String key = extractWildcardKey(request, "/preview/");
+            String rawKey = extractWildcardKey(request, "/preview/");
+            boolean validTicket = downloadTokenService != null && downloadTokenService.isValidForTarget(dlToken, rawKey);
+            if (usuario == null && !validTicket) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Se requiere autenticación o ticket válido.");
+            }
+
+            String key = rawKey;
             Optional<DocumentoVersionado> docOpt = documentoRepository.findById(key);
             String resolvedFilename = key;
             String fallbackMime = null;
@@ -221,74 +299,128 @@ public class ArchivoController {
                 if (usuario != null && !permissionService.hasPermission(doc, usuario, "READ")) {
                     return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Acceso denegado a este documento.");
                 }
+                if (usuario == null && validTicket) {
+                    String tokenTenant = downloadTokenService.extractTenantId(dlToken);
+                    if (tokenTenant == null || tokenTenant.isBlank() || !tokenTenant.equals(doc.getTenantId())) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Ticket inválido para este tenant.");
+                    }
+                }
                 resolvedFilename = doc.getNombreOriginal();
                 fallbackMime = doc.getTipoMime();
                 DocumentoVersionado.Revision revision = resolveCurrentRevision(doc);
                 if (revision != null && revision.getS3Key() != null) {
                     key = revision.getS3Key();
+                }
+            } else {
+                String callerTenant = usuario != null ? usuario.getTenantId()
+                        : (validTicket ? downloadTokenService.extractTenantId(dlToken) : null);
+                if (callerTenant == null || callerTenant.isBlank() || !s3KeyBuilder.isKeyOwnedByTenant(rawKey, callerTenant)) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Acceso denegado: clave fuera del tenant autorizado.");
                 }
             }
 
             byte[] fileBytes = s3StorageService.downloadFile(key);
             String contentType = FileMediaUtils.resolveContentType(resolvedFilename, fallbackMime);
+            String ext = FileMediaUtils.getExtension(resolvedFilename);
+            boolean forceSandboxAttachment = "svg".equals(ext) || "html".equals(ext) || "htm".equals(ext);
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.parseMediaType(contentType));
-            headers.setContentDisposition(ContentDisposition.inline()
-                    .filename(resolvedFilename.contains("/") ? resolvedFilename.substring(resolvedFilename.lastIndexOf('/') + 1) : resolvedFilename, StandardCharsets.UTF_8)
-                    .build());
+            headers.set("X-Content-Type-Options", "nosniff");
+            if (forceSandboxAttachment) {
+                headers.set("Content-Security-Policy", "sandbox");
+                headers.setContentDisposition(ContentDisposition.attachment()
+                        .filename(resolvedFilename.contains("/")
+                                ? resolvedFilename.substring(resolvedFilename.lastIndexOf('/') + 1)
+                                : resolvedFilename, StandardCharsets.UTF_8)
+                        .build());
+            } else {
+                headers.setContentDisposition(ContentDisposition.inline()
+                        .filename(resolvedFilename.contains("/")
+                                ? resolvedFilename.substring(resolvedFilename.lastIndexOf('/') + 1)
+                                : resolvedFilename, StandardCharsets.UTF_8)
+                        .build());
+            }
             return new ResponseEntity<>(fileBytes, headers, HttpStatus.OK);
         } catch (Exception e) {
-            System.err.println("❌ Error en preview archivo: " + e.getMessage());
+            log.warn("Error en preview archivo: {}", e.getMessage());
             return ResponseEntity.notFound().build();
         }
     }
 
     @GetMapping("/download/**")
-    public ResponseEntity<?> download(HttpServletRequest request) {
+    public ResponseEntity<?> download(
+            HttpServletRequest request,
+            @RequestParam(value = "dl_token", required = false) String dlToken,
+            @AuthenticationPrincipal Usuario usuario) {
         try {
-            String key = extractWildcardKey(request, "/download/");
+            String rawKey = extractWildcardKey(request, "/download/");
+            boolean validTicket = downloadTokenService != null && downloadTokenService.isValidForTarget(dlToken, rawKey);
+            if (usuario == null && !validTicket) {
+                return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Se requiere autenticación o ticket válido.");
+            }
+
+            String key = rawKey;
             String resolvedFilename = key;
             String fallbackMime = null;
 
-            // Intentar resolver si la clave es el ID de un DocumentoVersionado en MongoDB
             Optional<DocumentoVersionado> docOpt = documentoRepository.findById(key);
             if (docOpt.isPresent()) {
                 DocumentoVersionado doc = docOpt.get();
+                if (usuario != null && !permissionService.hasPermission(doc, usuario, "READ")) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Acceso denegado a este documento.");
+                }
+                if (usuario == null && validTicket) {
+                    String tokenTenant = downloadTokenService.extractTenantId(dlToken);
+                    if (tokenTenant == null || tokenTenant.isBlank() || !tokenTenant.equals(doc.getTenantId())) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Ticket inválido para este tenant.");
+                    }
+                }
                 resolvedFilename = doc.getNombreOriginal();
                 fallbackMime = doc.getTipoMime();
                 DocumentoVersionado.Revision revision = resolveCurrentRevision(doc);
                 if (revision != null && revision.getS3Key() != null) {
-                    System.out.println("🔄 Resolviendo documento ID: " + key + " a clave S3: " + revision.getS3Key());
                     key = revision.getS3Key();
                 }
-            }
-
-            // Si estamos en modo simulado (desarrollo local sin AWS real), servimos el archivo directamente desde el disco
-            if (s3StorageService.isMockMode()) {
-                java.nio.file.Path targetPath = java.nio.file.Paths.get("uploads", key);
-                if (java.nio.file.Files.exists(targetPath)) {
-                    byte[] fileBytes = java.nio.file.Files.readAllBytes(targetPath);
-                    String contentType = FileMediaUtils.resolveContentType(resolvedFilename, fallbackMime);
-                    System.out.println("✅ [MOCK] Sirviendo archivo localmente: " + targetPath.toAbsolutePath());
-                    return ResponseEntity.ok()
-                            .contentType(MediaType.parseMediaType(contentType))
-                            .body(fileBytes);
-                } else {
-                    System.err.println("❌ [MOCK] Archivo no encontrado en disco local: " + targetPath.toAbsolutePath());
-                    return ResponseEntity.notFound().build();
+            } else {
+                String callerTenant = usuario != null ? usuario.getTenantId()
+                        : (validTicket ? downloadTokenService.extractTenantId(dlToken) : null);
+                if (callerTenant == null || callerTenant.isBlank() || !s3KeyBuilder.isKeyOwnedByTenant(rawKey, callerTenant)) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN).body("Acceso denegado: clave fuera del tenant autorizado.");
                 }
             }
 
-            // Generar URL prefirmada temporal
+            if (s3StorageService.isMockMode() || s3StorageService.existsInFallback(key)) {
+                byte[] fileBytes = s3StorageService.downloadFile(key);
+                String contentType = FileMediaUtils.resolveContentType(resolvedFilename, fallbackMime);
+                HttpHeaders headers = new HttpHeaders();
+                headers.setContentType(MediaType.parseMediaType(contentType));
+                headers.set("X-Content-Type-Options", "nosniff");
+                String ext = FileMediaUtils.getExtension(resolvedFilename);
+                if ("svg".equals(ext) || "html".equals(ext) || "htm".equals(ext)) {
+                    headers.set("Content-Security-Policy", "sandbox");
+                    headers.setContentDisposition(ContentDisposition.attachment().filename(resolvedFilename, StandardCharsets.UTF_8).build());
+                }
+                return new ResponseEntity<>(fileBytes, headers, HttpStatus.OK);
+            }
+
             String presignedUrl = s3StorageService.generatePresignedUrl(key);
-            
-            // Redirigir al cliente a la URL de S3 directamente (HTTP 302)
             return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(presignedUrl)).build();
         } catch (Exception e) {
-            System.err.println("❌ Error en download S3: " + e.getMessage());
+            log.warn("Error en download S3: {}", e.getMessage());
             return ResponseEntity.notFound().build();
         }
+    }
+
+    private String encodePathSegments(String path) {
+        if (path == null || path.isEmpty()) {
+            return "";
+        }
+        String[] parts = path.split("/", -1);
+        for (int i = 0; i < parts.length; i++) {
+            parts[i] = UriUtils.encodePathSegment(parts[i], StandardCharsets.UTF_8);
+        }
+        return String.join("/", parts);
     }
 
     private String extractWildcardKey(HttpServletRequest request, String marker) {
@@ -314,57 +446,77 @@ public class ArchivoController {
     }
 
     @GetMapping("/test-s3")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<?> testS3() {
         try {
             boolean mock = s3StorageService.isMockMode();
             String testKey = "_test/ping-" + System.currentTimeMillis() + ".txt";
             byte[] payload = ("smartflow-s3-ok-" + Instant.now()).getBytes(StandardCharsets.UTF_8);
-            boolean existsBeforeDelete = false;
+            boolean s3Writable = false;
+            boolean existsInStorage = false;
             int downloadedBytes = 0;
             List<String> sampleObjects = List.of();
             if (!mock) {
+                s3Writable = s3StorageService.isS3Writable();
                 s3StorageService.uploadFile(testKey, payload, "text/plain");
-                existsBeforeDelete = s3StorageService.objectExists(testKey);
+                existsInStorage = s3StorageService.objectExists(testKey);
                 byte[] roundTrip = s3StorageService.downloadFile(testKey);
                 downloadedBytes = roundTrip != null ? roundTrip.length : 0;
-                sampleObjects = s3StorageService.listObjects("tenants/", 15);
+                if (s3Writable) {
+                    sampleObjects = s3StorageService.listObjects("tenants/", 15);
+                }
                 s3StorageService.deleteFile(testKey);
             }
+            String storageMode = mock ? "MOCK_MODE" : (s3Writable ? "AWS_S3" : "GRIDFS_FALLBACK");
             Map<String, Object> result = new LinkedHashMap<>();
-            result.put("s3_status", mock ? "MOCK_MODE" : "CONNECTED");
+            result.put("s3_status", mock ? "MOCK_MODE" : (s3Writable ? "CONNECTED" : "FALLBACK_GRIDFS"));
+            result.put("storage_mode", storageMode);
             result.put("mock", mock);
             result.put("bucket", s3StorageService.getBucketName());
             result.put("region", s3StorageService.getRegion());
-            result.put("test_upload", mock ? "skipped" : "success");
-            result.put("existsInS3", existsBeforeDelete);
+            result.put("test_upload", mock ? "skipped" : (existsInStorage ? "success" : "failed"));
+            result.put("existsInStorage", existsInStorage);
             result.put("downloadedBytes", downloadedBytes);
             result.put("tenantsObjectsSampleCount", sampleObjects.size());
             result.put("tenantsObjectsSample", sampleObjects);
             return ResponseEntity.ok(result);
         } catch (Exception e) {
             return ResponseEntity.status(500).body(Map.of(
-                "s3_status", "ERROR",
-                "bucket", s3StorageService.getBucketName(),
-                "error", e.getMessage()
-            ));
+                    "s3_status", "ERROR",
+                    "bucket", s3StorageService.getBucketName(),
+                    "error", e.getMessage()));
         }
     }
 
     /**
      * Audita documentos del tenant en MongoDB vs el bucket real AWS S3:
-     * 1) Limpia duplicados corruptos cuya s3Key era el ID de otro DocumentoVersionado.
-     * 2) Sube a S3 cualquier archivo cuyo binario estuviera en disco local (uploads/) o en datos semilla.
-     * 3) Verifica existencia real con HeadObject / GetObject y actualiza presigned URLs.
+     * 1) Limpia duplicados corruptos cuya s3Key era el ID de otro
+     * DocumentoVersionado.
+     * 2) Sube a S3 cualquier archivo cuyo binario estuviera en disco local
+     * (uploads/) o en datos semilla.
+     * 3) Verifica existencia real con HeadObject / GetObject y actualiza presigned
+     * URLs.
      */
     @PostMapping("/sync-s3")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<?> syncDocumentsWithS3(@AuthenticationPrincipal Usuario usuario) {
         if (s3StorageService.isMockMode()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
-                    "error", "S3 está en modo MOCK (credenciales AWS vacías). Configura AWS_ACCESS_KEY_ID y AWS_SECRET_ACCESS_KEY."
-            ));
+                    "error",
+                    "S3 está en modo MOCK (credenciales AWS vacías). Configura AWS_ACCESS_KEY_ID y AWS_SECRET_ACCESS_KEY."));
         }
 
-        List<DocumentoVersionado> docs = documentoRepository.findAll();
+        String tenantId = usuario != null ? usuario.getTenantId() : TenantContext.getCurrentTenant();
+        if (tenantId == null || tenantId.isBlank()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "error", "Tenant requerido para sincronizar documentos S3."));
+        }
+        String tenantPrefix = s3KeyBuilder.resolveTenantPrefix(tenantId);
+        if (tenantPrefix == null || tenantPrefix.isBlank() || "tenants//".equals(tenantPrefix)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "error", "Prefijo de tenant inválido para sincronización S3."));
+        }
+        List<DocumentoVersionado> docs = documentoRepository.findByTenantIdAndEstado(tenantId, "ACTIVO");
 
         int duplicatesRemoved = 0;
         int alreadyInS3 = 0;
@@ -394,7 +546,8 @@ public class ArchivoController {
             }
             String s3Key = rev.getS3Key();
 
-            // 1. Detectar duplicado corrupto donde s3Key era el ID de otro DocumentoVersionado
+            // 1. Detectar duplicado corrupto donde s3Key era el ID de otro
+            // DocumentoVersionado
             if (!s3Key.contains("/") && documentoRepository.existsById(s3Key) && !s3Key.equals(doc.getId())) {
                 documentoRepository.delete(doc);
                 duplicatesRemoved++;
@@ -408,7 +561,7 @@ public class ArchivoController {
 
                 if (!existsInBucket) {
                     boolean fromLocalDisk = false;
-                    Path localPath = Paths.get("uploads", s3Key);
+                    Path localPath = s3StorageService.resolveSafeLocalPath(Paths.get("uploads"), s3Key);
                     if (Files.exists(localPath)) {
                         currentBytes = Files.readAllBytes(localPath);
                         fromLocalDisk = true;
@@ -426,7 +579,8 @@ public class ArchivoController {
                     alreadyInS3++;
                 }
 
-                // 2. Reorganizar si la key no cumple la estructura legible (tenants/{Tenant}/...)
+                // 2. Reorganizar si la key no cumple la estructura legible
+                // (tenants/{Tenant}/...)
                 String targetKey = s3Key;
                 if (!s3KeyBuilder.isCanonicalHumanKey(s3Key)) {
                     Tramite tramite = (doc.getTramiteId() != null && !doc.getTramiteId().isBlank())
@@ -451,7 +605,8 @@ public class ArchivoController {
                         || (rev.getS3Url() != null && rev.getS3Url().contains("mock-signature=true"));
 
                 if (needsUploadOrUpdate) {
-                    if ((!existsInBucket || !targetKey.equals(s3Key)) && currentBytes != null && currentBytes.length > 0) {
+                    if ((!existsInBucket || !targetKey.equals(s3Key)) && currentBytes != null
+                            && currentBytes.length > 0) {
                         s3StorageService.uploadFile(targetKey, currentBytes, resolvedMime);
                         syncedKeys.add(targetKey);
                     }
@@ -483,14 +638,19 @@ public class ArchivoController {
             }
         }
 
-        // 3. Migrar referencias heredadas en RegistroActividad si apuntan a archivos sueltos aún existentes en S3
-        List<RegistroActividad> registros = registroRepository.findAll();
+        // 3. Migrar referencias heredadas en RegistroActividad si apuntan a archivos
+        // sueltos aún existentes en S3 (estrictamente dentro del tenant)
+        List<RegistroActividad> registros = registroRepository.findByTenantId(tenantId);
         for (RegistroActividad reg : registros) {
             if (reg.getArchivos() == null || reg.getArchivos().isEmpty()) {
                 continue;
             }
             boolean regModified = false;
-            Tramite tramite = reg.getTramiteId() != null ? tramiteRepository.findById(reg.getTramiteId()).orElse(null) : null;
+            Tramite tramite = reg.getTramiteId() != null ? tramiteRepository.findById(reg.getTramiteId()).orElse(null)
+                    : null;
+            if (tramite != null && !Objects.equals(tenantId, tramite.getTenantId())) {
+                continue;
+            }
             for (RegistroActividad.ArchivoInfo arch : reg.getArchivos()) {
                 String oldRef = arch.getId();
                 if (oldRef == null || oldRef.isBlank() || oldRef.startsWith("offline://")) {
@@ -506,7 +666,8 @@ public class ArchivoController {
                     try {
                         byte[] bytes = s3StorageService.downloadFile(oldRef);
                         String resolvedMime = FileMediaUtils.resolveContentType(arch.getNombre(), arch.getTipo());
-                        String canonicalKey = s3KeyBuilder.buildKey(tramite, "v1_" + (arch.getNombre() != null ? arch.getNombre() : "archivo"));
+                        String canonicalKey = s3KeyBuilder.buildKey(tramite,
+                                "v1_" + (arch.getNombre() != null ? arch.getNombre() : "archivo"));
                         s3StorageService.uploadFile(canonicalKey, bytes, resolvedMime);
                         arch.setId(canonicalKey);
                         arch.setPath("/api/archivos/download/" + canonicalKey);
@@ -524,17 +685,15 @@ public class ArchivoController {
             }
         }
 
-        // 4. Limpiar objetos sueltos/huérfanos en la raíz, uploads/, _test/ o rutas UUID antiguas en AWS S3
-        List<String> allBucketKeys = s3StorageService.listAllObjects("");
+        // 4. Limpiar objetos sueltos/huérfanos únicamente dentro del prefijo del tenant actual
+        List<String> allBucketKeys = s3StorageService.listAllObjects(tenantPrefix);
         for (String bucketKey : allBucketKeys) {
-            if (activeValidKeys.contains(bucketKey)) {
+            if (!bucketKey.startsWith(tenantPrefix) || activeValidKeys.contains(bucketKey)) {
                 continue;
             }
-            boolean isDirtyOrLegacyKey = !bucketKey.startsWith("tenants/")
-                    || bucketKey.matches("^tenants/[0-9a-fA-F-]{36}/.*")
+            boolean isDirtyOrLegacyKey = !s3KeyBuilder.isCanonicalHumanKey(bucketKey)
                     || bucketKey.contains("/client-cre-")
-                    || bucketKey.startsWith("_test/")
-                    || bucketKey.startsWith("uploads/");
+                    || bucketKey.contains("/prerrequisitos_temporales/");
             if (isDirtyOrLegacyKey) {
                 try {
                     s3StorageService.deleteFile(bucketKey);
@@ -578,7 +737,8 @@ public class ArchivoController {
         if ("pdf".equals(ext)) {
             return buildMinimalPdfBytes(nombreOriginal, docId);
         }
-        String text = "SmartFlow Document Backup\nDocumento: " + nombreOriginal + "\nID: " + docId + "\nSincronizado: " + Instant.now();
+        String text = "SmartFlow Document Backup\nDocumento: " + nombreOriginal + "\nID: " + docId + "\nSincronizado: "
+                + Instant.now();
         return text.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -597,7 +757,8 @@ public class ArchivoController {
         int off2 = pdf.length();
         pdf.append("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
         int off3 = pdf.length();
-        pdf.append("3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n");
+        pdf.append(
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n");
         int off4 = pdf.length();
         pdf.append("4 0 obj\n<< /Length ").append(streamBytes.length).append(" >>\nstream\n")
                 .append(streamContent).append("\nendstream\nendobj\n");

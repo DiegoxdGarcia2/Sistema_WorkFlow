@@ -10,6 +10,7 @@ import {
   BottleneckAlert,
   DepartmentCycleTime,
 } from '../../services/flowpulse.service';
+import { BiKpisSummary, BiSemanticService } from '../../services/bi-semantic.service';
 
 @Component({
   selector: 'app-flowpulse-dashboard',
@@ -91,6 +92,25 @@ import {
             </select>
           </div>
 
+          <!-- Date & Priority Pro Filters -->
+          <div class="flex items-center gap-1.5 bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 rounded-2xl text-xs">
+            <input type="date" [(ngModel)]="fromDate" (change)="aplicarFiltros()" aria-label="Fecha desde"
+                   class="bg-transparent text-slate-200 text-[11px] focus:outline-none" />
+            <span class="text-slate-600">→</span>
+            <input type="date" [(ngModel)]="toDate" (change)="aplicarFiltros()" aria-label="Fecha hasta"
+                   class="bg-transparent text-slate-200 text-[11px] focus:outline-none" />
+          </div>
+
+          <div class="flex items-center gap-1.5 bg-slate-900/80 border border-slate-800 px-3 py-2 rounded-2xl text-xs">
+            <select [(ngModel)]="selectedPrioridad" (ngModelChange)="aplicarFiltros()" aria-label="Filtrar por prioridad"
+                    class="bg-transparent text-slate-200 text-xs focus:outline-none cursor-pointer">
+              <option value="all" class="bg-slate-900">Prioridad: Todas</option>
+              <option value="NORMAL" class="bg-slate-900">NORMAL</option>
+              <option value="ALTA" class="bg-slate-900">ALTA</option>
+              <option value="URGENTE" class="bg-slate-900">URGENTE</option>
+            </select>
+          </div>
+
           <!-- Configurable SLA Threshold -->
           <div class="flex items-center gap-2 bg-slate-900/80 border border-slate-800 px-3 py-2 rounded-2xl text-xs" title="Umbral SLA configurable para evaluación">
             <span class="font-mono-badge text-[10px] text-slate-400 uppercase">Meta SLA (h):</span>
@@ -105,6 +125,20 @@ import {
 
           <!-- Real Export Actions -->
           <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              (click)="abrirDrillThrough('Expedientes Filtrados')"
+              class="flex items-center gap-1.5 bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/35 text-indigo-200 px-3 py-2 rounded-2xl transition-all text-xs font-semibold cursor-pointer">
+              <span class="material-symbols-outlined text-base">manage_search</span>
+              <span>Drill-Through</span>
+            </button>
+            <button
+              type="button"
+              (click)="exportarStarSchemaCsv()"
+              class="flex items-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 text-slate-200 px-3 py-2 rounded-2xl transition-all text-xs font-semibold shadow-lg cursor-pointer">
+              <span class="material-symbols-outlined text-base text-amber-400">dataset</span>
+              <span>Star Schema CSV</span>
+            </button>
             <button
               type="button"
               (click)="exportarCSV()"
@@ -441,7 +475,7 @@ import {
 
                 @if (weeklyChartOptions(); as evoOpt) {
                   <div class="mt-4 w-full h-[270px]">
-                    <div echarts [options]="evoOpt" class="w-full h-full"></div>
+                    <div echarts [options]="evoOpt" (chartClick)="onWeeklyChartClick($event)" class="w-full h-full cursor-pointer"></div>
                   </div>
                 } @else {
                   <div class="py-12 text-center text-xs text-slate-500">
@@ -681,20 +715,63 @@ import {
         }
       }
 
+    <!-- Star Schema Cross-Filter & Drill-Through Drawer -->
+    @if (drillThroughOpen()) {
+      <div class="fixed inset-0 z-[110] flex justify-end bg-slate-950/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Drill-Through de Expedientes BI">
+        <div class="w-full max-w-2xl h-full bg-slate-900 border-l border-slate-800 shadow-2xl flex flex-col overflow-hidden">
+          <div class="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+            <div>
+              <h3 class="text-sm font-black text-white">Drill-Through BI: {{ crossFilterLabel() || 'Todos los Trámites' }}</h3>
+              <p class="text-[11px] text-slate-400">Vista tabular en vivo desde /api/bi/v1/fact/tramites</p>
+            </div>
+            <button type="button" (click)="drillThroughOpen.set(false)" class="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-bold cursor-pointer">
+              Cerrar
+            </button>
+          </div>
+          <div class="flex-1 overflow-y-auto p-6 space-y-2">
+            @for (row of drillThroughRows(); track row.tramiteId) {
+              <div class="p-3.5 rounded-2xl border border-slate-800 bg-slate-950/70 flex items-center justify-between gap-3 text-xs">
+                <div class="min-w-0">
+                  <p class="font-bold text-slate-100 truncate">{{ row.politicaNombre }} · {{ row.codigoSeguimiento }}</p>
+                  <p class="text-[11px] text-slate-400">
+                    Prioridad: {{ row.prioridad }} · Ciclo: {{ row.duracionHoras }}h · Costo: Bs {{ row.costoTotalBob }}
+                  </p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0"
+                      [class]="row.slaBreached ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/20 text-emerald-300'">
+                  {{ row.estado }}
+                </span>
+              </div>
+            } @empty {
+              <p class="text-xs text-slate-500 text-center py-10">No hay expedientes para el filtro seleccionado.</p>
+            }
+          </div>
+        </div>
+      </div>
+    }
     </div>
   `
 })
 export class FlowpulseDashboardComponent implements OnInit {
   flowService = inject(FlowPulseService);
+  private readonly biSvc = inject(BiSemanticService);
   private router = inject(Router);
 
   metrics = this.flowService.data;
+  biKpis = signal<BiKpisSummary | null>(null);
   selectedPoliticaId = 'all';
   selectedCluster = 'all';
+  selectedPrioridad = 'all';
+  fromDate = '';
+  toDate = '';
   slaHorasMeta = 24;
   tableSearch = '';
   currentPage = signal(1);
   readonly pageSize = 5;
+
+  drillThroughOpen = signal(false);
+  crossFilterLabel = signal<string | null>(null);
+  drillThroughRows = signal<any[]>([]);
 
   filteredTramites = computed(() => {
     const list = this.metrics()?.tramitesDesglose || [];
@@ -781,14 +858,58 @@ export class FlowpulseDashboardComponent implements OnInit {
       cluster: this.selectedCluster,
       slaHorasMeta: this.slaHorasMeta,
     });
+    this.biSvc.getKpisSummary({
+      from: this.fromDate || undefined,
+      to: this.toDate || undefined,
+      politicaId: this.selectedPoliticaId !== 'all' ? this.selectedPoliticaId : undefined,
+      prioridad: this.selectedPrioridad !== 'all' ? this.selectedPrioridad : undefined,
+    }).subscribe({
+      next: (res) => this.biKpis.set(res),
+      error: () => {}
+    });
   }
 
   resetearFiltros(): void {
     this.selectedPoliticaId = 'all';
     this.selectedCluster = 'all';
+    this.selectedPrioridad = 'all';
+    this.fromDate = '';
+    this.toDate = '';
     this.slaHorasMeta = 24;
     this.tableSearch = '';
+    this.crossFilterLabel.set(null);
     this.aplicarFiltros();
+  }
+
+  onWeeklyChartClick(evt: any): void {
+    const label = evt?.name ? `Cohorte ${evt.name}` : 'Selección en Gráfico';
+    this.abrirDrillThrough(label);
+  }
+
+  abrirDrillThrough(label: string): void {
+    this.crossFilterLabel.set(label);
+    this.drillThroughOpen.set(true);
+    this.biSvc.getFactTramites({
+      from: this.fromDate || undefined,
+      to: this.toDate || undefined,
+      politicaId: this.selectedPoliticaId !== 'all' ? this.selectedPoliticaId : undefined,
+      prioridad: this.selectedPrioridad !== 'all' ? this.selectedPrioridad : undefined,
+      size: 200,
+    }).subscribe({
+      next: (rows) => this.drillThroughRows.set(rows || []),
+      error: () => this.drillThroughRows.set([])
+    });
+  }
+
+  exportarStarSchemaCsv(): void {
+    this.biSvc.downloadDatasetCsv('/fact/tramites', {
+      from: this.fromDate,
+      to: this.toDate,
+      politicaId: this.selectedPoliticaId !== 'all' ? this.selectedPoliticaId : '',
+      prioridad: this.selectedPrioridad !== 'all' ? this.selectedPrioridad : '',
+    }).subscribe({
+      next: (blob) => this.triggerDownload(blob, `smartflow-fact-tramites-${Date.now()}.csv`),
+    });
   }
 
   tatProgressPct(tat: number, meta: number): number {

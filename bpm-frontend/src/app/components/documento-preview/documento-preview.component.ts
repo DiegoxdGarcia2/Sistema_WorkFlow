@@ -262,9 +262,15 @@ export class DocumentoPreviewComponent implements OnChanges, OnDestroy {
     }
 
     if (cat === 'VIDEO') {
-      const token = this.auth.getToken() || '';
       const base = `${environment.apiUrl}/archivos/preview/${encodeURIComponent(key).replace(/%2F/g, '/')}`;
-      this.videoStreamUrl.set(token ? `${base}?access_token=${encodeURIComponent(token)}` : base);
+      this.onlyoffice.getDownloadTicket(key).subscribe({
+        next: (ticket) => {
+          this.videoStreamUrl.set(`${base}?dl_token=${encodeURIComponent(ticket.dlToken)}`);
+        },
+        error: () => {
+          this.videoStreamUrl.set(base);
+        }
+      });
       return;
     }
 

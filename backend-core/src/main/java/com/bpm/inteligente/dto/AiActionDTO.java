@@ -13,6 +13,10 @@ import java.util.Map;
 @AllArgsConstructor
 public class AiActionDTO {
     private String explicacion;
+    private String respuestaConversacional;
+    private List<String> sugerencias;
+    private boolean necesitaConfirmacion;
+    private String preguntaClarificacion;
     private List<AiAction> acciones;
 
     @Data

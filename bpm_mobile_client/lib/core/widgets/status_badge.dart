@@ -13,6 +13,9 @@ class StatusBadge extends StatelessWidget {
   });
 
   static Color accentColorFor(String estado, {String? syncStatus}) {
+    if (syncStatus == 'ERROR') {
+      return SmartFlowColors.danger;
+    }
     if (syncStatus == 'PENDING') {
       return SmartFlowColors.orangeAccent;
     }
@@ -34,6 +37,7 @@ class StatusBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bool isErrorSync = syncStatus == 'ERROR';
     final bool isPendingSync = syncStatus == 'PENDING';
     String displayEstado = estado.toUpperCase().trim();
     if (displayEstado == 'INICIADO') {
@@ -47,7 +51,12 @@ class StatusBadge extends StatelessWidget {
     IconData icon;
     String label = displayEstado;
 
-    if (isPendingSync) {
+    if (isErrorSync) {
+      bgColor = SmartFlowColors.dangerSoft;
+      textColor = SmartFlowColors.danger;
+      icon = Icons.sync_problem_rounded;
+      label = 'ERROR SYNC';
+    } else if (isPendingSync) {
       bgColor = SmartFlowColors.orangeSoft;
       textColor = SmartFlowColors.orangeAccent;
       icon = Icons.cloud_upload_outlined;

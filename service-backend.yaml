@@ -4,26 +4,24 @@ metadata:
   annotations:
     run.googleapis.com/build-enable-automatic-updates: 'false'
     run.googleapis.com/build-id: 0db5bf73-fc3b-4d08-8718-8436bca1feca
-    run.googleapis.com/build-image-uri: us-central1-docker.pkg.dev/gen-lang-client-0890537838/cloud-run-source-deploy/bpm-backend-core
-    run.googleapis.com/build-name: projects/238791343286/locations/us-central1/builds/0db5bf73-fc3b-4d08-8718-8436bca1feca
-    run.googleapis.com/build-source-location: gs://run-sources-gen-lang-client-0890537838-us-central1/services/bpm-backend-core/1781277916.066955-29aaae3819aa4d8dbb2a98d561640ec7.zip#1781277927456070
+    run.googleapis.com/build-image-uri: us-central1-docker.pkg.dev/smartflow-515202/cloud-run-source-deploy/bpm-backend-core
+    run.googleapis.com/build-name: projects/smartflow-515202/locations/us-central1/builds/placeholder
+    run.googleapis.com/build-source-location: gs://run-sources-smartflow-515202-us-central1/services/bpm-backend-core/source.zip
     run.googleapis.com/client-name: gcloud
     run.googleapis.com/client-version: 569.0.0
     run.googleapis.com/ingress: all
     run.googleapis.com/ingress-status: all
     run.googleapis.com/maxScale: '20'
-    run.googleapis.com/operation-id: 188c53d2-f581-4fba-9aec-1aa3051b13a7
-    run.googleapis.com/urls: '["https://bpm-backend-core-238791343286.us-central1.run.app","https://bpm-backend-core-7qyha6myma-uc.a.run.app"]'
-    serving.knative.dev/creator: DiegoGarciacab18@gmail.com
-    serving.knative.dev/lastModifier: DiegoGarciacab18@gmail.com
+    run.googleapis.com/operation-id: placeholder
+    run.googleapis.com/urls: '["https://bpm-backend-core-qhorwtvtra-uc.a.run.app"]'
   creationTimestamp: '2026-06-12T15:28:03.048586Z'
   generation: 1
   labels:
     cloud.googleapis.com/location: us-central1
   name: bpm-backend-core
-  namespace: '238791343286'
+  namespace: 'smartflow-515202'
   resourceVersion: AAZUECFnusM
-  selfLink: /apis/serving.knative.dev/v1/namespaces/238791343286/services/bpm-backend-core
+  selfLink: /apis/serving.knative.dev/v1/namespaces/smartflow-515202/services/bpm-backend-core
   uid: e8eea9e7-0680-4b7a-a553-41d855d6d7dc
 spec:
   template:
@@ -41,7 +39,7 @@ spec:
       - name: backend-core
         env:
         - name: AI_MICROSERVICE_URL
-          value: https://bpm-ai-microservice-238791343286.us-central1.run.app
+          value: https://bpm-ai-microservice-qhorwtvtra-uc.a.run.app
         - name: MONGO_URI
           value: YOUR_MONGO_URI_PLACEHOLDER
         - name: REDIS_HOST
@@ -49,7 +47,7 @@ spec:
         - name: REDIS_PORT
           value: "6379"
         - name: CORS_ALLOWED_ORIGIN
-          value: https://bpm-frontend-238791343286.us-central1.run.app
+          value: https://bpm-frontend-qhorwtvtra-uc.a.run.app
         - name: AWS_ACCESS_KEY_ID
           value: YOUR_AWS_ACCESS_KEY_ID_PLACEHOLDER
         - name: AWS_SECRET_ACCESS_KEY
@@ -58,34 +56,52 @@ spec:
           value: bucket-bpm-docs-diego
         - name: AWS_REGION
           value: us-east-2
-        image: us-central1-docker.pkg.dev/gen-lang-client-0890537838/cloud-run-source-deploy/bpm-backend-core:latest
+        - name: AI_API_SECRET
+          value: YOUR_AI_API_SECRET_PLACEHOLDER
+        - name: JWT_SECRET
+          value: YOUR_JWT_SECRET_PLACEHOLDER
+        - name: ONLYOFFICE_JWT_SECRET
+          value: YOUR_ONLYOFFICE_JWT_SECRET_PLACEHOLDER
+        - name: APP_ENV
+          value: prod
+        - name: SPRING_PROFILES_ACTIVE
+          value: prod
+        image: us-central1-docker.pkg.dev/smartflow-515202/cloud-run-source-deploy/bpm-backend-core:latest
         ports:
         - containerPort: 8080
           name: http1
         resources:
           limits:
             cpu: 1000m
-            memory: 512Mi
+            memory: 1024Mi
         startupProbe:
-          failureThreshold: 1
-          periodSeconds: 240
-          tcpSocket:
+          failureThreshold: 12
+          periodSeconds: 10
+          httpGet:
+            path: /actuator/health/liveness
             port: 8080
-          timeoutSeconds: 240
+          timeoutSeconds: 5
+        livenessProbe:
+          failureThreshold: 3
+          periodSeconds: 30
+          httpGet:
+            path: /actuator/health/liveness
+            port: 8080
+          timeoutSeconds: 5
       - name: redis
         image: redis:alpine
         resources:
           limits:
             cpu: 1000m
             memory: 256Mi
-      serviceAccountName: 238791343286-compute@developer.gserviceaccount.com
+      serviceAccountName: YOUR_SERVICE_ACCOUNT_PLACEHOLDER
       timeoutSeconds: 300
   traffic:
   - latestRevision: true
     percent: 100
 status:
   address:
-    url: https://bpm-backend-core-7qyha6myma-uc.a.run.app
+    url: https://bpm-backend-core-qhorwtvtra-uc.a.run.app
   conditions:
   - lastTransitionTime: '2026-06-12T15:28:36.920003Z'
     status: 'True'
@@ -103,4 +119,4 @@ status:
   - latestRevision: true
     percent: 100
     revisionName: bpm-backend-core-00001-wsm
-  url: https://bpm-backend-core-7qyha6myma-uc.a.run.app
+  url: https://bpm-backend-core-qhorwtvtra-uc.a.run.app

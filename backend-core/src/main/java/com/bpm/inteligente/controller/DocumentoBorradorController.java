@@ -8,6 +8,7 @@ import com.bpm.inteligente.domain.enums.RolUsuario;
 import com.bpm.inteligente.exception.ResourceNotFoundException;
 import com.bpm.inteligente.exception.BusinessRuleException;
 import com.bpm.inteligente.repository.*;
+import com.bpm.inteligente.service.HtmlSanitizerService;
 import com.bpm.inteligente.service.PoliticaNegocioService;
 import com.bpm.inteligente.service.AuditService;
 import com.bpm.inteligente.service.S3KeyBuilderService;
@@ -15,6 +16,7 @@ import com.bpm.inteligente.service.S3StorageService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -31,7 +33,6 @@ import java.util.Optional;
 @RestController
 @RequestMapping("/api/documentos-borradores")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 public class DocumentoBorradorController {
 
     private final DocumentoBorradorRepository repository;
@@ -43,6 +44,9 @@ public class DocumentoBorradorController {
     private final AuditLogRepository auditLogRepository;
     private final S3StorageService s3StorageService;
     private final S3KeyBuilderService s3KeyBuilder;
+
+    @Autowired(required = false)
+    private HtmlSanitizerService htmlSanitizer = new HtmlSanitizerService();
 
     @Data
     public static class GuardarBorradorDTO {
@@ -159,7 +163,8 @@ public class DocumentoBorradorController {
             throw new BusinessRuleException("El borrador ya ha sido archivado y no se puede modificar.");
         }
 
-        borrador.setContenidoHtml(body.getContenidoHtml());
+        HtmlSanitizerService sanitizer = htmlSanitizer != null ? htmlSanitizer : new HtmlSanitizerService();
+        borrador.setContenidoHtml(sanitizer.sanitizeRichHtml(body.getContenidoHtml()));
         
         if (body.getNombre() != null) {
             borrador.setNombre(body.getNombre().trim());

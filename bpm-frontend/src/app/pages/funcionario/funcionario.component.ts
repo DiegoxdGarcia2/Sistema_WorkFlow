@@ -28,7 +28,7 @@ import { TensorflowService } from '../../services/tensorflow.service';
 import { TensorflowPredictionsCard } from '../../components/tensorflow-predictions-card/tensorflow-predictions-card';
 
 import { RepositorioComponent } from './repositorio.component';
-import { EditorColaborativoComponent } from '../../components/editor-colaborativo/editor-colaborativo.component';
+import { OfficeWorkspaceModalComponent } from '../../components/office-workspace-modal/office-workspace-modal.component';
 import { ColaboracionService, ColaboradorDTO } from '../../services/colaboracion.service';
 import { DocumentoPreviewComponent } from '../../components/documento-preview/documento-preview.component';
 import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffice.service';
@@ -36,7 +36,7 @@ import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffic
 @Component({
   selector: 'app-funcionario',
   standalone: true,
-  imports: [CommonModule, FormsModule, VoiceFillerModalComponent, RepositorioComponent, TensorflowPredictionsCard, EditorColaborativoComponent, DocumentoPreviewComponent],
+  imports: [CommonModule, FormsModule, VoiceFillerModalComponent, RepositorioComponent, TensorflowPredictionsCard, OfficeWorkspaceModalComponent, DocumentoPreviewComponent],
   styles: [`
     :host { display: block; height: calc(100vh - 4rem); }
     .scrollbar-hide::-webkit-scrollbar { display: none; }
@@ -1105,13 +1105,25 @@ import { OnlyOfficeService, TipoPlantillaOffice } from '../../services/onlyoffic
         (onApplied)="aplicarDatosVoz($event)">
       </app-voice-filler-modal>
 
-      @if (mostrarEditorBorrador()) {
-        <app-editor-colaborativo 
-          [tramiteId]="tareaActiva!.tramiteId"
+      @if (mostrarEditorBorrador() && tareaActiva) {
+        <app-office-workspace-modal
+          mode="BORRADOR"
+          [tramiteId]="tareaActiva.tramiteId"
+          [titulo]="'Borrador Colaborativo: ' + (tareaActiva.actividadNombre || 'Expediente')"
           [readOnly]="esSoloLectura()"
-          (onClose)="cerrarEditorBorrador()"
-          (onSave)="onBorradorGuardado($event)">
-        </app-editor-colaborativo>
+          (closed)="cerrarEditorBorrador()"
+          (saved)="onBorradorGuardado($event)">
+        </app-office-workspace-modal>
+      }
+
+      @if (officeDocModalId()) {
+        <app-office-workspace-modal
+          mode="DOC"
+          [targetDocumentoId]="officeDocModalId()!"
+          [tramiteId]="tareaActiva?.tramiteId"
+          titulo="Documento ONLYOFFICE del Trámite"
+          (closed)="officeDocModalId.set(null)">
+        </app-office-workspace-modal>
       }
 
       @if (previewArchivo()) {
@@ -1194,6 +1206,7 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
   mostrandoAddExtra = false;
   mostrarModalVoz = false;
   mostrarEditorBorrador = signal(false);
+  officeDocModalId = signal<string | null>(null);
   previewArchivo = signal<{ keyOrId: string; documentoId?: string | null; nombre: string } | null>(null);
   private onlyOfficeSvc = inject(OnlyOfficeService);
 
@@ -1930,8 +1943,8 @@ export class FuncionarioComponent implements OnInit, OnDestroy {
           tipo: doc.tipoMime,
           subidoEn: new Date().toISOString()
         });
-        this.showToast(`Creado ${doc.nombreOriginal} para ONLYOFFICE`, 'success');
-        window.open(`/onlyoffice-editor/${doc.id}`, '_blank');
+        this.showToast(`Creado ${doc.nombreOriginal} en ONLYOFFICE`, 'success');
+        this.officeDocModalId.set(doc.id);
       },
       error: (err) => {
         this.showToast(err?.error?.message || 'Error al crear documento ONLYOFFICE', 'error');

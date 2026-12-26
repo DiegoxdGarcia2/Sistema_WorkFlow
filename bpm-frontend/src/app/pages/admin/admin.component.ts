@@ -14,6 +14,7 @@ import { ClienteDTO } from '../../models/bpm.models';
 import { MlAnalyticsComponent } from './ml-analytics.component';
 import { TensorflowDashboardComponent } from './tensorflow-dashboard.component';
 import { BillingSubscriptionComponent } from './billing-subscription.component';
+import { ConfirmDialogService } from '../../services/confirm-dialog.service';
 
 @Component({
   selector: 'app-admin',
@@ -948,6 +949,8 @@ export class AdminComponent implements OnInit {
     return this.sanitizer.bypassSecurityTrustHtml(svg);
   }
 
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
   secciones = [
     { key: 'monitor', label: 'Monitor de Procesos', svg: 'M3 3v18h18M19 9l-5 5-4-4-3 3' },
     { key: 'tensorflow', label: 'TensorFlow AI', svg: 'M12 2L2 7l10 5 10-5-10-5z M2 17l10 5 10-5 M2 12l10 5 10-5' },
@@ -1160,7 +1163,7 @@ export class AdminComponent implements OnInit {
         a.click();
         window.URL.revokeObjectURL(url);
       },
-      error: (err) => alert('Error al exportar Excel: ' + (err.message || err))
+      error: (err) => this.confirmDialog.alert('Error al exportar Excel: ' + (err.message || err), 'Error de exportación', 'danger')
     });
   }
 
@@ -1177,7 +1180,7 @@ export class AdminComponent implements OnInit {
         a.click();
         window.URL.revokeObjectURL(url);
       },
-      error: (err) => alert('Error al exportar PDF: ' + (err.message || err))
+      error: (err) => this.confirmDialog.alert('Error al exportar PDF: ' + (err.message || err), 'Error de exportación', 'danger')
     });
   }
 
@@ -1288,7 +1291,7 @@ export class AdminComponent implements OnInit {
       },
       error: () => {
         u.activo = originalValue; // Rollback
-        alert('Error al cambiar estado del usuario.');
+        this.confirmDialog.alert('Error al cambiar estado del usuario.', 'Error de usuario', 'danger');
       }
     });
   }
@@ -1349,8 +1352,14 @@ export class AdminComponent implements OnInit {
     });
   }
 
-  eliminarCargo(id: string) { if(confirm('¿Seguro?')) this.svc.eliminarCargo(id).subscribe(() => this.svc.cargarCargos(this.auth.usuario()!.tenantId).subscribe()); }
-  eliminarDepto(id: string) { if(confirm('¿Seguro?')) this.svc.eliminarDepartamento(id).subscribe(() => this.svc.cargarDepartamentos(this.auth.usuario()!.tenantId).subscribe()); }
+  async eliminarCargo(id: string) {
+    const ok = await this.confirmDialog.confirm({ title: 'Eliminar Cargo', message: '¿Seguro que deseas eliminar este cargo?', tone: 'danger', confirmLabel: 'Eliminar' });
+    if (ok) this.svc.eliminarCargo(id).subscribe(() => this.svc.cargarCargos(this.auth.usuario()!.tenantId).subscribe());
+  }
+  async eliminarDepto(id: string) {
+    const ok = await this.confirmDialog.confirm({ title: 'Eliminar Departamento', message: '¿Seguro que deseas eliminar este departamento?', tone: 'danger', confirmLabel: 'Eliminar' });
+    if (ok) this.svc.eliminarDepartamento(id).subscribe(() => this.svc.cargarDepartamentos(this.auth.usuario()!.tenantId).subscribe());
+  }
 
   // --- Tenant Profile ---
   abrirEditarTenant() {
@@ -1414,12 +1423,13 @@ export class AdminComponent implements OnInit {
     
     obs.subscribe({
       next: () => { this.cs.listarPorTenant(tid).subscribe(); this.modalClienteOpen = false; },
-      error: (e) => alert(e.error?.message || 'Error al guardar cliente. Verifique si el CI ya existe.')
+      error: (e) => this.confirmDialog.alert(e.error?.message || 'Error al guardar cliente. Verifique si el CI ya existe.', 'Error al guardar cliente', 'danger')
     });
   }
 
-  eliminarCliente(id: string) {
-    if (confirm('¿Eliminar cliente definitivamente?')) {
+  async eliminarCliente(id: string) {
+    const ok = await this.confirmDialog.confirm({ title: 'Eliminar Cliente', message: '¿Eliminar cliente definitivamente?', tone: 'danger', confirmLabel: 'Eliminar' });
+    if (ok) {
       this.cs.eliminar(id).subscribe(() => this.cs.listarPorTenant(this.auth.usuario()!.tenantId).subscribe());
     }
   }

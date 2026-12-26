@@ -10,11 +10,13 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
 import { PoliticaService } from '../../services/politica.service';
 import { PoliticaDTO } from '../../models/bpm.models';
 import { FlowpulseDashboardComponent } from './flowpulse-dashboard.component';
+import { PowerbiStudioComponent } from './powerbi-studio.component';
+import { MlAnalyticsComponent } from '../admin/ml-analytics.component';
 
 @Component({
   selector: 'app-nlp-analytics-dashboard',
   standalone: true,
-  imports: [CommonModule, FormsModule, NgxEchartsDirective, FlowpulseDashboardComponent],
+  imports: [CommonModule, FormsModule, NgxEchartsDirective, FlowpulseDashboardComponent, PowerbiStudioComponent, MlAnalyticsComponent],
   template: `
     <div class="min-h-screen bg-slate-950 text-slate-100 pb-32 selection:bg-indigo-500/30">
       
@@ -30,16 +32,26 @@ import { FlowpulseDashboardComponent } from './flowpulse-dashboard.component';
         <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800/50 pb-6">
           <div>
             <h1 class="text-3xl font-black tracking-tight text-slate-100">
-              {{ activeTab() === 'flowpulse' ? 'Dashboard Analítico' : 'Reportes AI & Analítica NLP' }}
+              @switch (activeTab()) {
+                @case ('flowpulse') { FlowPulse BI Pro }
+                @case ('nlp') { BI Copilot NLP &amp; Reportes IA }
+                @case ('powerbi') { Power BI Studio &amp; Esquema Estrella }
+                @case ('mining') { Process Mining &amp; Insights ML }
+              }
             </h1>
             <p class="text-xs font-bold uppercase tracking-widest text-slate-500 mt-2">
-              {{ activeTab() === 'flowpulse' ? 'Panel Ejecutivo de Rendimiento, Tiempos de Ciclo y Gestión de SLA' : 'Motor de Generación de Agregaciones MongoDB en Tiempo Real' }}
+              @switch (activeTab()) {
+                @case ('flowpulse') { Panel Ejecutivo Multi-Filtro, Cross-Filtering, Drill-Through y SLA }
+                @case ('nlp') { Motor BI NLP con 8 Visualizaciones ECharts y Exportación Multi-Formato }
+                @case ('powerbi') { Conectividad Native Power Query M, BI API Keys y Visor Embedded }
+                @case ('mining') { Descubrimiento de Cuellos de Botella y Predicción TensorFlow/LLM }
+              }
             </p>
           </div>
           <div class="flex items-center gap-3">
             @if (activeTab() === 'nlp') {
               <button (click)="toggleChatPanel()"
-                      class="px-4 py-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-black uppercase tracking-widest transition-all">
+                      class="px-4 py-2 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 text-xs font-black uppercase tracking-widest transition-all cursor-pointer">
                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="inline mr-1"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> {{ showChatPanel() ? 'Ocultar Chat' : 'Chat Analista IA' }}
               </button>
             }
@@ -47,35 +59,66 @@ import { FlowpulseDashboardComponent } from './flowpulse-dashboard.component';
               <span class="w-2 h-2 rounded-full animate-pulse"
                     [class.bg-emerald-400]="isAiServiceOnline()"
                     [class.bg-red-500]="!isAiServiceOnline()"></span>
-              NVIDIA NIM &amp; ElevenLabs Activo
+              Motor IA &amp; BI Activo
             </div>
           </div>
         </div>
 
-        <!-- TABS SELECTOR (Dashboard Analítico vs NLP) -->
-        <div class="flex flex-wrap items-center gap-3">
-          <button 
+        <!-- TABS SELECTOR (4-Tab Enterprise BI Hub) -->
+        <div class="flex flex-wrap items-center gap-3" role="tablist" aria-label="Módulos de Inteligencia de Negocios">
+          <button
             type="button"
+            role="tab"
+            [attr.aria-selected]="activeTab() === 'flowpulse'"
             (click)="activeTab.set('flowpulse')"
             [class]="activeTab() === 'flowpulse' ? 'bg-blue-600 text-white font-bold shadow-lg shadow-blue-600/30 border-blue-500 ring-2 ring-blue-400/20' : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
-            class="flex items-center gap-3 px-5 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
+            class="flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
             <span class="material-symbols-outlined text-xl text-blue-300">speed</span>
             <div class="text-left">
-              <div class="font-bold tracking-wide">Dashboard Analítico</div>
-              <div class="text-[10px] opacity-80 font-medium">Rendimiento Operativo y Tiempos de Ciclo</div>
+              <div class="font-bold tracking-wide text-xs sm:text-sm">FlowPulse Pro</div>
+              <div class="text-[10px] opacity-80 font-medium">KPIs, Cross-Filter &amp; Drill-Through</div>
             </div>
-            <span class="ml-2 px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/30 text-[9px] font-bold uppercase tracking-wider">Activo</span>
           </button>
 
-          <button 
+          <button
             type="button"
+            role="tab"
+            [attr.aria-selected]="activeTab() === 'nlp'"
             (click)="activeTab.set('nlp')"
             [class]="activeTab() === 'nlp' ? 'bg-indigo-600 text-white font-bold shadow-lg shadow-indigo-600/30 border-indigo-500 ring-2 ring-indigo-400/20' : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
-            class="flex items-center gap-3 px-5 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
+            class="flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
             <span class="material-symbols-outlined text-xl text-indigo-300">psychology</span>
             <div class="text-left">
-              <div class="font-bold tracking-wide">Consultas NLP & Chat IA</div>
-              <div class="text-[10px] opacity-80 font-medium">Agregaciones MongoDB en Lenguaje Natural</div>
+              <div class="font-bold tracking-wide text-xs sm:text-sm">BI Copilot NLP</div>
+              <div class="text-[10px] opacity-80 font-medium">8 Gráficos ECharts en Lenguaje Natural</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            [attr.aria-selected]="activeTab() === 'powerbi'"
+            (click)="activeTab.set('powerbi')"
+            [class]="activeTab() === 'powerbi' ? 'bg-amber-500 text-slate-950 font-bold shadow-lg shadow-amber-500/30 border-amber-400 ring-2 ring-amber-300/20' : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
+            class="flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
+            <span class="material-symbols-outlined text-xl" [class]="activeTab() === 'powerbi' ? 'text-slate-950' : 'text-amber-400'">hub</span>
+            <div class="text-left">
+              <div class="font-bold tracking-wide text-xs sm:text-sm">Power BI Studio</div>
+              <div class="text-[10px] opacity-80 font-medium">Esquema Estrella, Starter Kit &amp; Embed</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            [attr.aria-selected]="activeTab() === 'mining'"
+            (click)="activeTab.set('mining')"
+            [class]="activeTab() === 'mining' ? 'bg-emerald-600 text-white font-bold shadow-lg shadow-emerald-600/30 border-emerald-500 ring-2 ring-emerald-400/20' : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border-slate-800 hover:border-slate-700'"
+            class="flex items-center gap-3 px-4 py-3 rounded-2xl border text-sm transition-all duration-200 cursor-pointer">
+            <span class="material-symbols-outlined text-xl text-emerald-300">route</span>
+            <div class="text-left">
+              <div class="font-bold tracking-wide text-xs sm:text-sm">Process Mining &amp; ML</div>
+              <div class="text-[10px] opacity-80 font-medium">Cuellos de Botella y Predicción</div>
             </div>
           </button>
         </div>
@@ -83,6 +126,16 @@ import { FlowpulseDashboardComponent } from './flowpulse-dashboard.component';
         <!-- TAB CONTENT: FLOWPULSE -->
         @if (activeTab() === 'flowpulse') {
           <app-flowpulse-dashboard></app-flowpulse-dashboard>
+        }
+
+        <!-- TAB CONTENT: POWER BI STUDIO -->
+        @if (activeTab() === 'powerbi') {
+          <app-powerbi-studio></app-powerbi-studio>
+        }
+
+        <!-- TAB CONTENT: PROCESS MINING & ML -->
+        @if (activeTab() === 'mining') {
+          <app-ml-analytics></app-ml-analytics>
         }
 
         <!-- TAB CONTENT: NLP ANALYTICS -->
@@ -386,13 +439,14 @@ import { FlowpulseDashboardComponent } from './flowpulse-dashboard.component';
                     <!-- Controles de Mapeo del Gráfico y Exportar Gráfico -->
                     @if (queryResults().length > 0) {
                       <div class="flex flex-wrap items-center gap-2">
-                        <!-- Selector de tipo de gráfico -->
-                        <div class="flex items-center bg-white/5 rounded-xl border border-slate-800/50 p-0.5">
-                          @for (type of ['bar', 'line', 'pie', 'doughnut']; track type) {
-                            <button 
+                        <!-- Selector de los 8 tipos de gráfico ECharts -->
+                        <div class="flex flex-wrap items-center bg-white/5 rounded-xl border border-slate-800/50 p-0.5 gap-0.5">
+                          @for (type of ['bar', 'line', 'pie', 'donut', 'area', 'scatter', 'heatmap', 'funnel']; track type) {
+                            <button
+                              type="button"
                               (click)="cambiarTipoGrafico(type)"
                               [class]="selectedChartType() === type ? 'bg-indigo-600 text-white font-bold' : 'text-slate-400 hover:text-slate-200'"
-                              class="px-2.5 py-1.5 rounded-lg text-[10px] font-bold capitalize transition-all"
+                              class="px-2.5 py-1.5 rounded-lg text-[10px] font-bold capitalize transition-all cursor-pointer"
                             >
                               {{ type }}
                             </button>
@@ -632,7 +686,7 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
   private aiAssistant = inject(AiAssistantService);
   private politicaService = inject(PoliticaService);
 
-  activeTab = signal<'flowpulse' | 'nlp'>('flowpulse');
+  activeTab = signal<'flowpulse' | 'nlp' | 'powerbi' | 'mining'>('flowpulse');
 
   searchQuery = '';
   loading = signal(false);
@@ -782,21 +836,10 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
         { value: 'salarioBase', label: 'Salario Base' },
         { value: 'nivel', label: 'Nivel' },
       ],
-      usuarios: [
-        { value: 'creadoEn', label: 'Fecha Creación (creadoEn)' },
-        { value: 'nombre', label: 'Nombre' },
-        { value: 'rol', label: 'Rol' },
-        { value: 'email', label: 'Email' },
-      ],
       politicas_negocio: [
         { value: 'actualizadoEn', label: 'Última Actualización' },
         { value: 'nombre', label: 'Nombre del Proceso' },
         { value: 'version', label: 'Versión' },
-      ],
-      audit_log: [
-        { value: 'timestamp', label: 'Fecha Evento (timestamp)' },
-        { value: 'accion', label: 'Acción' },
-        { value: 'entidad', label: 'Entidad' },
       ],
     };
     return map[this.selectedCollection] || [];
@@ -882,6 +925,9 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
         this.collection.set(res.collection || '');
         this.pipeline.set(res.pipeline || []);
         this.queryResults.set(res.results || []);
+        if (res.chartType) {
+          this.selectedChartType.set(res.chartType === 'doughnut' ? 'donut' : res.chartType);
+        }
 
         this.autoMapFields();
         this.loading.set(false);
@@ -988,7 +1034,7 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
 
     const colorPalette = ['#3b82f6', '#22d3ee', '#f59e0b', '#8b5cf6', '#ec4899', '#10b981'];
 
-    if (chartType === 'pie' || chartType === 'doughnut') {
+    if (chartType === 'pie' || chartType === 'donut' || chartType === 'doughnut') {
       const pieData = results.map((r, i) => ({
         name: categories[i],
         value: values[i]
@@ -1001,7 +1047,7 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
           backgroundColor: tooltipBg,
           borderColor: tooltipBorder,
           textStyle: { color: tooltipText },
-          formatter: '{b}: <span class="font-bold text-slate-100">{c}</span> ({d}%)'
+          formatter: '{b}: {c} ({d}%)'
         },
         legend: {
           type: 'scroll',
@@ -1015,7 +1061,7 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
           {
             name: valueK,
             type: 'pie',
-            radius: chartType === 'doughnut' ? ['40%', '70%'] : '70%',
+            radius: (chartType === 'donut' || chartType === 'doughnut') ? ['42%', '72%'] : '70%',
             center: ['40%', '50%'],
             avoidLabelOverlap: true,
             itemStyle: {
@@ -1023,23 +1069,70 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
               borderColor: pieBorderColor,
               borderWidth: 2
             },
-            label: {
-              show: false
-            },
+            label: { show: false },
             emphasis: {
-              label: {
-                show: true,
-                fontSize: 12,
-                fontWeight: 'bold',
-                color: labelColor
-              }
+              label: { show: true, fontSize: 12, fontWeight: 'bold', color: labelColor }
             },
             data: pieData
           }
         ]
       };
+    } else if (chartType === 'funnel') {
+      const funnelData = results.map((r, i) => ({ name: categories[i], value: values[i] }));
+      option = {
+        color: colorPalette,
+        tooltip: { trigger: 'item', backgroundColor: tooltipBg, borderColor: tooltipBorder, textStyle: { color: tooltipText } },
+        series: [{
+          name: valueK,
+          type: 'funnel',
+          left: '10%',
+          width: '80%',
+          sort: 'descending',
+          gap: 3,
+          label: { show: true, position: 'inside', color: '#fff', fontSize: 11 },
+          data: funnelData,
+        }]
+      };
+    } else if (chartType === 'scatter') {
+      option = {
+        color: colorPalette,
+        tooltip: { trigger: 'item', backgroundColor: tooltipBg, borderColor: tooltipBorder, textStyle: { color: tooltipText } },
+        grid: { left: '5%', right: '5%', bottom: '8%', top: '8%', containLabel: true },
+        xAxis: { type: 'category', data: categories, axisLabel: { color: subLabelColor, fontSize: 10 }, axisLine: { lineStyle: { color: axisColor } } },
+        yAxis: { type: 'value', splitLine: { lineStyle: { color: gridColor } }, axisLabel: { color: subLabelColor, fontSize: 10 } },
+        series: [{
+          name: valueK,
+          type: 'scatter',
+          symbolSize: (val: any) => Math.max(12, Math.min(38, Number(val?.[1] || val || 10) * 1.4)),
+          data: categories.map((c, idx) => [c, values[idx]]),
+        }]
+      };
+    } else if (chartType === 'heatmap') {
+      const maxVal = Math.max(1, ...values);
+      option = {
+        tooltip: { position: 'top', backgroundColor: tooltipBg, borderColor: tooltipBorder, textStyle: { color: tooltipText } },
+        grid: { left: '6%', right: '6%', bottom: '18%', top: '8%', containLabel: true },
+        xAxis: { type: 'category', data: categories, axisLabel: { color: subLabelColor, fontSize: 10 } },
+        yAxis: { type: 'category', data: [valueK], axisLabel: { color: subLabelColor, fontSize: 10 } },
+        visualMap: {
+          min: 0,
+          max: maxVal,
+          calculable: true,
+          orient: 'horizontal',
+          left: 'center',
+          bottom: 0,
+          textStyle: { color: subLabelColor, fontSize: 10 }
+        },
+        series: [{
+          name: valueK,
+          type: 'heatmap',
+          data: categories.map((_, idx) => [idx, 0, values[idx]]),
+          label: { show: true, color: '#f8fafc', fontSize: 10 }
+        }]
+      };
     } else {
-      // Bar o Line chart
+      const isArea = chartType === 'area';
+      const echartsSeriesType: 'bar' | 'line' = (chartType === 'line' || isArea) ? 'line' : 'bar';
       option = {
         color: colorPalette,
         tooltip: {
@@ -1074,15 +1167,15 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
         series: [
           {
             name: valueK,
-            type: chartType as 'bar' | 'line',
+            type: echartsSeriesType,
             data: values,
             smooth: true,
             barMaxWidth: 36,
             itemStyle: {
-              borderRadius: chartType === 'bar' ? [6, 6, 0, 0] : 0,
-              color: chartType === 'line' ? '#22d3ee' : '#3b82f6'
+              borderRadius: echartsSeriesType === 'bar' ? [6, 6, 0, 0] : 0,
+              color: echartsSeriesType === 'line' ? '#22d3ee' : '#3b82f6'
             },
-            areaStyle: chartType === 'line' ? {
+            areaStyle: (echartsSeriesType === 'line') ? {
               color: {
                 type: 'linear',
                 x: 0,
@@ -1090,7 +1183,7 @@ export class NlpAnalyticsDashboardComponent implements OnInit, OnDestroy {
                 x2: 0,
                 y2: 1,
                 colorStops: [
-                  { offset: 0, color: 'rgba(34, 211, 238, 0.25)' },
+                  { offset: 0, color: isArea ? 'rgba(59, 130, 246, 0.42)' : 'rgba(34, 211, 238, 0.25)' },
                   { offset: 1, color: 'rgba(34, 211, 238, 0)' }
                 ]
               }

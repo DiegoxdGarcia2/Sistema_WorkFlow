@@ -8,11 +8,14 @@ import com.bpm.inteligente.service.DocumentoPermissionService;
 import com.bpm.inteligente.service.DocumentoService;
 import com.bpm.inteligente.service.S3KeyBuilderService;
 import com.bpm.inteligente.service.S3StorageService;
+import com.bpm.inteligente.service.SubscriptionQuotaService;
 import com.bpm.inteligente.repository.DocumentoVersionadoRepository;
 import com.bpm.inteligente.util.FileMediaUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -28,7 +31,6 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*", allowedHeaders = "*")
 public class DocumentoController {
 
     private final DocumentoService documentoService;
@@ -37,7 +39,11 @@ public class DocumentoController {
     private final S3KeyBuilderService s3KeyBuilder;
     private final DocumentoVersionadoRepository documentoRepo;
 
+    @Autowired(required = false)
+    private SubscriptionQuotaService quotaService;
+
     @PostMapping("/tramites/{tramiteId}/documentos")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<DocumentoVersionado> subirDocumento(
             @PathVariable String tramiteId,
             @RequestParam("file") MultipartFile file,
@@ -55,6 +61,7 @@ public class DocumentoController {
     }
 
     @PutMapping("/tramites/{tramiteId}/documentos/{documentoId}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<DocumentoVersionado> subirNuevaVersion(
             @PathVariable String tramiteId,
             @PathVariable String documentoId,
@@ -72,6 +79,7 @@ public class DocumentoController {
     }
 
     @GetMapping("/tramites/{tramiteId}/documentos")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<DocumentoVersionado>> listarDocumentos(
             @PathVariable String tramiteId,
             @AuthenticationPrincipal Usuario usuario) {
@@ -82,6 +90,7 @@ public class DocumentoController {
     }
 
     @GetMapping("/tramites/{tramiteId}/documentos/{documentoId}/historial")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<DocumentoVersionado.Revision>> obtenerHistorial(
             @PathVariable String tramiteId,
             @PathVariable String documentoId,
@@ -93,6 +102,7 @@ public class DocumentoController {
     }
 
     @GetMapping("/documentos/{documentoId}/version/{version}/preview")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Map<String, String>> obtenerUrlVistaPrevia(
             @PathVariable String documentoId,
             @PathVariable int version,
@@ -104,6 +114,7 @@ public class DocumentoController {
     }
 
     @DeleteMapping("/documentos/{documentoId}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<DocumentoVersionado> eliminarDocumento(
             @PathVariable String documentoId,
             @AuthenticationPrincipal Usuario usuario) {
@@ -114,6 +125,7 @@ public class DocumentoController {
     }
 
     @PostMapping("/tramites/{tramiteId}/documentos/compilar-borrador")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO')")
     public ResponseEntity<DocumentoVersionado> compilarYArchivarBorrador(
             @PathVariable String tramiteId,
             @AuthenticationPrincipal Usuario usuario) {
@@ -124,6 +136,7 @@ public class DocumentoController {
     }
 
     @PostMapping("/documentos/upload-general")
+    @PreAuthorize("hasAnyRole('ADMINISTRADOR', 'DISENADOR', 'FUNCIONARIO')")
     public ResponseEntity<DocumentoVersionado> subirDocumentoGeneral(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "tramiteId", required = false) String tramiteId,
@@ -135,7 +148,13 @@ public class DocumentoController {
         }
 
         String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "archivo";
+        if (!FileMediaUtils.isAllowedUploadExtension(originalName)) {
+            throw new com.bpm.inteligente.exception.BusinessRuleException("Extensión de archivo no permitida: " + originalName);
+        }
         byte[] bytes = file.getBytes();
+        if (quotaService != null) {
+            quotaService.validarSubidaStorage(usuario.getTenantId(), bytes.length);
+        }
         String mime = FileMediaUtils.resolveContentType(originalName, file.getContentType());
         String s3Key = s3KeyBuilder.buildGeneralKey(usuario.getTenantId(), "general", "v1_" + UUID.randomUUID().toString().substring(0, 6) + "_" + originalName);
         s3StorageService.uploadFile(s3Key, bytes, mime);
@@ -176,6 +195,7 @@ public class DocumentoController {
     }
 
     @GetMapping("/documentos/{documentoId}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<DocumentoVersionado> obtenerDocumento(
             @PathVariable String documentoId,
             @AuthenticationPrincipal Usuario usuario) {
@@ -183,6 +203,7 @@ public class DocumentoController {
     }
 
     @GetMapping("/documentos/{documentoId}/permisos")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Map<String, Object>> obtenerPermisos(
             @PathVariable String documentoId,
             @AuthenticationPrincipal Usuario usuario) {
@@ -197,6 +218,7 @@ public class DocumentoController {
     }
 
     @PatchMapping("/documentos/{documentoId}/permisos")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<DocumentoVersionado> actualizarPermisos(
             @PathVariable String documentoId,
             @RequestBody PermisosRequest body,
@@ -206,6 +228,7 @@ public class DocumentoController {
     }
 
     @GetMapping("/documentos/{documentoId}/auditoria")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<AuditLog>> obtenerAuditoriaDocumento(
             @PathVariable String documentoId,
             @AuthenticationPrincipal Usuario usuario) {

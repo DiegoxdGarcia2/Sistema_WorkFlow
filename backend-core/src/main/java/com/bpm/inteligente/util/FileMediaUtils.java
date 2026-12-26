@@ -41,13 +41,13 @@ public final class FileMediaUtils {
             Map.entry("odp", "application/vnd.oasis.opendocument.presentation")
     );
 
-    private static final Set<String> IMAGE_EXTS = Set.of("png", "jpg", "jpeg", "gif", "webp", "svg");
+    private static final Set<String> IMAGE_EXTS = Set.of("png", "jpg", "jpeg", "gif", "webp");
     private static final Set<String> VIDEO_EXTS = Set.of("mp4", "webm", "mov", "avi");
     private static final Set<String> WORD_EXTS = Set.of("docx", "doc", "odt", "rtf", "txt");
     private static final Set<String> CELL_EXTS = Set.of("xlsx", "xls", "ods", "csv");
     private static final Set<String> SLIDE_EXTS = Set.of("pptx", "ppt", "odp");
     private static final Set<String> UPLOAD_ALLOWED_EXTS = Set.of(
-            "pdf", "jpg", "jpeg", "png", "gif", "webp", "svg",
+            "pdf", "jpg", "jpeg", "png", "gif", "webp",
             "mp4", "webm", "mov",
             "docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp", "txt", "csv"
     );

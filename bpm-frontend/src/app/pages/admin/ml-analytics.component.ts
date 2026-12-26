@@ -1,7 +1,6 @@
 import { Component, OnInit, signal, computed, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { NgxEchartsDirective } from 'ngx-echarts';
-import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import type { EChartsOption } from 'echarts';
 
 import { MlAnalysisService, InsightsResult } from '../../services/ml-analysis.service';
@@ -159,11 +158,11 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
               </div>
             </div>
 
-            <!-- Scrollable Content -->
-            <div class="flex-1 overflow-y-auto pr-2 custom-scrollbar text-sm text-slate-300 leading-relaxed space-y-4 relative z-10">
-              <div class="prose prose-invert prose-p:my-2 prose-strong:text-white prose-strong:font-bold prose-sm max-w-none"
-                   [innerHTML]="getSafeHtml(insights()?.insightsNaturales || '')">
-              </div>
+            <!-- Scrollable Content (XSS-safe escaped formatting) -->
+            <div class="flex-1 overflow-y-auto pr-2 custom-scrollbar text-sm text-slate-300 leading-relaxed space-y-3 relative z-10">
+              @for (line of formatInsightLines(insights()?.insightsNaturales || ''); track $index) {
+                <p class="text-xs sm:text-sm text-slate-200 leading-relaxed">{{ line }}</p>
+              }
 
               <!-- Alertas list -->
               @if (insights()?.alertas?.length) {
@@ -203,7 +202,6 @@ import { AiAssistantService } from '../../services/ai-assistant.service';
 })
 export class MlAnalyticsComponent implements OnInit {
   svc = inject(MlAnalysisService);
-  private sanitizer = inject(DomSanitizer);
   private aiSvc = inject(AiAssistantService);
 
   insights = this.svc.lastInsights;
@@ -314,22 +312,9 @@ export class MlAnalyticsComponent implements OnInit {
   cargarInsights() {
     this.error.set(null);
     this.svc.isLoadingInsights.set(true);
-    
-    // Convertir markdown simple a HTML
-    const mdToHtml = (text: string) => {
-      if (!text) return '';
-      return text
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\n\n/g, '</p><p>')
-        .replace(/\n/g, '<br/>')
-        .replace(/^- (.*)/gm, '<li>$1</li>')
-        .replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>');
-    };
 
     this.svc.getInsights().subscribe({
       next: (res) => {
-        // Parse markdown
-        res.insightsNaturales = '<p>' + mdToHtml(res.insightsNaturales) + '</p>';
         this.svc.lastInsights.set(res);
         this.svc.isLoadingInsights.set(false);
       },
@@ -341,7 +326,13 @@ export class MlAnalyticsComponent implements OnInit {
     });
   }
 
-  getSafeHtml(html: string): SafeHtml {
-    return this.sanitizer.bypassSecurityTrustHtml(html);
+  formatInsightLines(raw: string): string[] {
+    if (!raw) return [];
+    return raw
+      .replace(/<\/?(?:p|br|ul|li|strong|b|i|em)[^>]*>/gi, '\n')
+      .replace(/\*\*(.*?)\*\*/g, '$1')
+      .split(/\n+/)
+      .map(s => s.trim())
+      .filter(Boolean);
   }
 }

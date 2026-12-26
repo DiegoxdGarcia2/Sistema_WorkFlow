@@ -1,5 +1,6 @@
 package com.bpm.inteligente.controller;
 
+import com.bpm.inteligente.config.TenantContext;
 import com.bpm.inteligente.domain.DocumentoVersionado;
 import com.bpm.inteligente.domain.RegistroActividad;
 import com.bpm.inteligente.domain.Tramite;
@@ -9,7 +10,9 @@ import com.bpm.inteligente.repository.TramiteRepository;
 import com.bpm.inteligente.service.S3KeyBuilderService;
 import com.bpm.inteligente.service.S3StorageService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -21,6 +24,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Slf4j
+@Profile("!prod")
 @RestController
 @RequestMapping("/api/migration")
 public class MigrationController {
@@ -44,25 +48,28 @@ public class MigrationController {
     }
 
     @PostMapping("/run")
+    @PreAuthorize("hasRole('ADMINISTRADOR')")
     public ResponseEntity<Map<String, Object>> runMigration() {
-        log.info("🚀 Iniciando migración de archivos planos a estructura organizada...");
+        String currentTenant = TenantContext.getCurrentTenant();
+        log.info("🚀 Iniciando migración de archivos planos a estructura organizada para tenant={}...", currentTenant);
         int migratedDocs = 0;
         int migratedRegistros = 0;
         int docErrors = 0;
         int registroErrors = 0;
 
-        // Cargar todos los trámites en memoria para evitar N+1 queries
-        List<Tramite> tramites = tramiteRepository.findAll();
+        List<Tramite> tramites = currentTenant != null
+                ? tramiteRepository.findByTenantId(currentTenant)
+                : tramiteRepository.findAll();
         Map<String, Tramite> tramiteMap = tramites.stream()
                 .filter(t -> t.getId() != null)
                 .collect(Collectors.toMap(Tramite::getId, t -> t, (a, b) -> a));
         log.info("Cargados {} trámites en memoria para la migración", tramiteMap.size());
 
-        // Map para evitar duplicar migración de la misma clave si está en múltiples sitios
         Map<String, String> keyMapping = new HashMap<>();
 
-        // 1. Migrar Documentos Versionados
-        List<DocumentoVersionado> documentos = docRepository.findAll();
+        List<DocumentoVersionado> documentos = currentTenant != null
+                ? docRepository.findByTenantIdAndEstado(currentTenant, "ACTIVO")
+                : docRepository.findAll();
         for (DocumentoVersionado doc : documentos) {
             boolean modified = false;
             Tramite tramite = tramiteMap.get(doc.getTramiteId());
@@ -115,7 +122,9 @@ public class MigrationController {
         }
 
         // 2. Migrar Registros de Actividad (archivos adjuntos)
-        List<RegistroActividad> registros = registroRepository.findAll();
+        List<RegistroActividad> registros = currentTenant != null && !tramiteMap.isEmpty()
+                ? registroRepository.findByTramiteIdIn(new java.util.ArrayList<>(tramiteMap.keySet()))
+                : (currentTenant != null ? List.of() : registroRepository.findAll());
         for (RegistroActividad registro : registros) {
             boolean modified = false;
             Tramite tramite = tramiteMap.get(registro.getTramiteId());

@@ -1,8 +1,9 @@
-import { Component, OnInit, Input } from '@angular/core';
+import { Component, OnInit, Input, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { FormularioService, FormularioTemplate, CampoFormulario } from '../../services/formulario.service';
 import { AuthService } from '../../services/auth.service';
+import { ConfirmDialogService } from '../../services/confirm-dialog.service';
 
 @Component({
   selector: 'app-form-builder',
@@ -256,8 +257,16 @@ export class FormBuilderComponent implements OnInit {
     });
   }
 
-  eliminarTemplate(id: string) {
-    if (confirm('¿Seguro que deseas eliminar esta plantilla?')) {
+  private readonly confirmDialog = inject(ConfirmDialogService);
+
+  async eliminarTemplate(id: string) {
+    const ok = await this.confirmDialog.confirm({
+      title: 'Eliminar Plantilla',
+      message: '¿Seguro que deseas eliminar esta plantilla de formulario?',
+      tone: 'danger',
+      confirmLabel: 'Eliminar'
+    });
+    if (ok) {
       this.fs.eliminar(id).subscribe(() => {
         this.fs.listarPorTenant(this.auth.usuario()!.tenantId).subscribe();
       });

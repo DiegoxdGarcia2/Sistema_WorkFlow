@@ -1,7 +1,10 @@
+const wsProtocol = typeof window !== 'undefined' && window.location?.protocol === 'https:' ? 'wss:' : 'ws:';
+const wsHost = typeof window !== 'undefined' && window.location?.host ? window.location.host : 'localhost';
+
 export const environment = {
   production: true,
-  apiUrl: 'https://bpm-backend-core-qhorwtvtra-uc.a.run.app/api',
-  aiServiceUrl: 'https://bpm-ai-microservice-qhorwtvtra-uc.a.run.app',
-  wsUrl: 'wss://bpm-backend-core-qhorwtvtra-uc.a.run.app/ws-bpm',
-  onlyofficeUrl: 'https://bpm-onlyoffice-qhorwtvtra-uc.a.run.app'
+  apiUrl: '/api',
+  aiServiceUrl: '/api/ai-proxy',
+  wsUrl: typeof window !== 'undefined' ? `${wsProtocol}//${wsHost}/ws-bpm` : '/ws-bpm',
+  onlyofficeUrl: ''
 };

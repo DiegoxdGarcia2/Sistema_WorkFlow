@@ -22,6 +22,8 @@ import com.bpm.inteligente.config.TenantContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -64,7 +66,15 @@ public class MlAnalysisService {
     @Value("${ai.microservice.secret:dev_secret_local_only}")
     private String aiApiSecret;
 
+    @Autowired(required = false)
+    @Qualifier("aiRestTemplate")
+    private RestTemplate aiRestTemplate;
+
     private RestTemplate restTemplate = new RestTemplate();
+
+    private RestTemplate client() {
+        return aiRestTemplate != null ? aiRestTemplate : restTemplate;
+    }
 
     /**
      * Análisis basado en datos REALES de ejecución histórica.
@@ -87,7 +97,7 @@ public class MlAnalysisService {
             payload.put("tenantId", TenantContext.getCurrentTenant());
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(payload, headers);
-            ResponseEntity<AnalysisResultDTO> response = restTemplate.postForEntity(url, entity,
+            ResponseEntity<AnalysisResultDTO> response = client().postForEntity(url, entity,
                     AnalysisResultDTO.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
@@ -127,7 +137,7 @@ public class MlAnalysisService {
             headers.set("X-API-Secret", aiApiSecret);
             HttpEntity<Void> entity = new HttpEntity<>(headers);
 
-            ResponseEntity<InsightsResultDTO> response = restTemplate.exchange(
+            ResponseEntity<InsightsResultDTO> response = client().exchange(
                     url,
                     org.springframework.http.HttpMethod.GET,
                     entity,
@@ -179,7 +189,7 @@ public class MlAnalysisService {
             headers.set("X-API-Secret", aiApiSecret);
             HttpEntity<Void> entity = new HttpEntity<>(headers);
 
-            ResponseEntity<FlowPulseMetricsDTO> response = restTemplate.exchange(
+            ResponseEntity<FlowPulseMetricsDTO> response = client().exchange(
                     url,
                     org.springframework.http.HttpMethod.GET,
                     entity,
@@ -207,10 +217,12 @@ public class MlAnalysisService {
         List<AnalysisResultDTO.Finding> findings = new ArrayList<>();
 
         if (completados == null) {
-            completados = registroRepo.findAll().stream()
-                    .filter(r -> r.getEstado() == EstadoRegistro.HECHO
-                            && r.getAsignadoEn() != null
-                            && r.getCompletadoEn() != null)
+            String tid = TenantContext.getCurrentTenant();
+            List<RegistroActividad> base = (tid != null && !tid.isBlank())
+                    ? registroRepo.findByTenantIdAndEstado(tid, EstadoRegistro.HECHO)
+                    : registroRepo.findByEstadoIn(List.of(EstadoRegistro.HECHO));
+            completados = base.stream()
+                    .filter(r -> r.getAsignadoEn() != null && r.getCompletadoEn() != null)
                     .collect(Collectors.toList());
         }
 
@@ -414,6 +426,7 @@ public class MlAnalysisService {
      * SE QUEDA EN JAVA — No requiere ML, es simulación probabilística.
      */
     public AnalysisResultDTO.SimulationResult simulate(PoliticaDTO politica, int instances) {
+        int clampedInstances = Math.max(1, Math.min(instances > 0 ? instances : 1000, 5000));
         Map<String, Actividad> nodeMap = new HashMap<>();
         politica.getCalles().forEach(c -> c.getActividades().forEach(a -> nodeMap.put(a.getId(), a)));
 
@@ -440,7 +453,7 @@ public class MlAnalysisService {
         nodeMap.keySet().forEach(k -> visits.put(k, 0));
         int blocked = 0;
 
-        for (int i = 0; i < instances; i++) {
+        for (int i = 0; i < clampedInstances; i++) {
             String curr = startNodes.get(rand.nextInt(startNodes.size()));
             double instanceTime = 0;
             int stepCount = 0;
@@ -471,8 +484,8 @@ public class MlAnalysisService {
         nodeMap.keySet().forEach(k -> avgNodeTime.put(k, visits.get(k) > 0 ? 10.0 : 0.0));
 
         return AnalysisResultDTO.SimulationResult.builder()
-                .simulatedInstances(instances)
-                .averageTotalTimeMinutes(instances > 0 ? totalTimeSum / instances : 0)
+                .simulatedInstances(clampedInstances)
+                .averageTotalTimeMinutes(clampedInstances > 0 ? totalTimeSum / clampedInstances : 0)
                 .bottleneckCounts(visits)
                 .blockedInstances(blocked)
                 .averageNodeTimeMinutes(avgNodeTime)
@@ -558,12 +571,11 @@ public class MlAnalysisService {
         }
 
         List<Tramite> tramites = tramiteRepo.findByPoliticaId(politicaId);
-        Set<String> tramiteIds = tramites.stream().map(Tramite::getId).collect(Collectors.toSet());
+        List<String> tramiteIds = tramites.stream().map(Tramite::getId).toList();
 
-        List<RegistroActividad> registros = new ArrayList<>();
-        for (String tId : tramiteIds) {
-            registros.addAll(registroRepo.findByTramiteId(tId));
-        }
+        List<RegistroActividad> registros = tramiteIds.isEmpty()
+                ? List.of()
+                : registroRepo.findByTramiteIdIn(tramiteIds);
 
         Map<String, Integer> waitingByAct = new HashMap<>();
         Map<String, List<Double>> durationsByAct = new HashMap<>();
@@ -639,7 +651,9 @@ public class MlAnalysisService {
 
     private Map<String, Double> cargarPromediosHistoricosPorActividad(String tenantId) {
         Map<String, List<Double>> byName = new HashMap<>();
-        List<RegistroActividad> all = registroRepo.findAll();
+        List<RegistroActividad> all = (tenantId != null && !tenantId.isBlank())
+                ? registroRepo.findByTenantIdAndEstado(tenantId, EstadoRegistro.HECHO)
+                : registroRepo.findByEstadoIn(List.of(EstadoRegistro.HECHO));
         for (RegistroActividad r : all) {
             if (tenantId != null && !tenantId.isBlank() && !tenantId.equals(r.getTenantId())) continue;
             if (r.getEstado() == EstadoRegistro.HECHO && r.getAsignadoEn() != null && r.getCompletadoEn() != null) {

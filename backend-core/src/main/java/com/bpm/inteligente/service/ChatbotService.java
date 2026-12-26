@@ -1,5 +1,7 @@
 package com.bpm.inteligente.service;
 
+import com.bpm.inteligente.config.TenantContext;
+import com.bpm.inteligente.domain.enums.EstadoRegistro;
 import com.bpm.inteligente.domain.enums.EstadoTramite;
 import com.bpm.inteligente.dto.ChatbotRequestDTO;
 import com.bpm.inteligente.dto.ChatbotResponseDTO;
@@ -9,6 +11,8 @@ import com.bpm.inteligente.repository.TramiteRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -50,19 +54,39 @@ public class ChatbotService {
     @Value("${ai.microservice.secret:dev_secret_local_only}")
     private String aiApiSecret;
 
+    @Autowired(required = false)
+    @Qualifier("aiRestTemplate")
+    private RestTemplate aiRestTemplate;
+
     private final RestTemplate restTemplate = new RestTemplate();
     private final WebClient.Builder webClientBuilder;
 
+    private RestTemplate client() {
+        return aiRestTemplate != null ? aiRestTemplate : restTemplate;
+    }
+
     /**
-     * Genera un snapshot dinámico del estado actual del sistema.
+     * Genera un snapshot dinámico del estado actual del sistema (aislado por tenant).
      * Se inyecta como contexto adicional en el payload hacia Python.
      */
     private String generarContextoDinamico() {
         try {
-            long tramitesActivos = tramiteRepo.countByEstado(EstadoTramite.EN_PROGRESO);
-            long tareasPendientes = registroRepo.countByEstado(com.bpm.inteligente.domain.enums.EstadoRegistro.PENDIENTE);
-            long tareasEnProgreso = registroRepo.countByEstado(com.bpm.inteligente.domain.enums.EstadoRegistro.EN_PROGRESO);
-            long politicasActivas = politicaRepo.countByEstaActivaTrue();
+            String tid = TenantContext.getCurrentTenant();
+            long tramitesActivos;
+            long tareasPendientes;
+            long tareasEnProgreso;
+            long politicasActivas;
+            if (tid != null && !tid.isBlank()) {
+                tramitesActivos = tramiteRepo.countByTenantIdAndEstado(tid, EstadoTramite.EN_PROGRESO);
+                tareasPendientes = registroRepo.countByTenantIdAndEstado(tid, EstadoRegistro.PENDIENTE);
+                tareasEnProgreso = registroRepo.countByTenantIdAndEstado(tid, EstadoRegistro.EN_PROGRESO);
+                politicasActivas = politicaRepo.countByTenantIdAndEstaActivaTrue(tid);
+            } else {
+                tramitesActivos = tramiteRepo.countByEstado(EstadoTramite.EN_PROGRESO);
+                tareasPendientes = registroRepo.countByEstado(EstadoRegistro.PENDIENTE);
+                tareasEnProgreso = registroRepo.countByEstado(EstadoRegistro.EN_PROGRESO);
+                politicasActivas = politicaRepo.countByEstaActivaTrue();
+            }
 
             return String.format(
                 "ESTADO ACTUAL DEL SISTEMA (datos reales en tiempo real):\n" +
@@ -101,12 +125,15 @@ public class ChatbotService {
             payload.put("mensaje", request.getMensaje());
             payload.put("contextoSeccion", request.getContextoSeccion());
             payload.put("contextoDinamico", contextoDinamico);
+            if (TenantContext.getCurrentTenant() != null) {
+                payload.put("tenantId", TenantContext.getCurrentTenant());
+            }
             if (request.getHistorial() != null) {
                 payload.put("historial", request.getHistorial());
             }
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(payload, headers);
-            ResponseEntity<ChatbotResponseDTO> response = restTemplate.postForEntity(url, entity, ChatbotResponseDTO.class);
+            ResponseEntity<ChatbotResponseDTO> response = client().postForEntity(url, entity, ChatbotResponseDTO.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 log.info("Respuesta exitosa del chatbot Python");
@@ -145,6 +172,9 @@ public class ChatbotService {
             payload.put("mensaje", request.getMensaje());
             payload.put("contextoSeccion", request.getContextoSeccion());
             payload.put("contextoDinamico", contextoDinamico);
+            if (TenantContext.getCurrentTenant() != null) {
+                payload.put("tenantId", TenantContext.getCurrentTenant());
+            }
             if (request.getHistorial() != null) {
                 payload.put("historial", request.getHistorial());
             }

@@ -56,5 +56,8 @@ public class Actividad {
     private String agenteIaInstruccion;
 
     @Builder.Default
+    private boolean agenteIaFalloBloquea = false;
+
+    @Builder.Default
     private java.util.List<String> documentosRequeridos = new java.util.ArrayList<>();
 }

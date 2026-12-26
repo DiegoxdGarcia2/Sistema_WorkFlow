@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../core/models/tramite_model.dart';
+import '../../core/network/app_config.dart';
 import '../../core/network/network_provider.dart';
 import '../../core/theme/smartflow_theme.dart';
 import '../../core/widgets/smartflow_logo.dart';
@@ -67,6 +68,9 @@ class _TramitesListScreenState extends ConsumerState<TramitesListScreen> {
             ),
             onPressed: () async {
               Navigator.pop(dialogCtx);
+
+              ref.read(websocketNotificationServiceProvider).disconnect();
+              ref.read(syncWorkerProvider).stopListening();
 
               ref.read(authTokenProvider.notifier).setToken(null);
               ref.read(clientIdProvider.notifier).setClientId(null);
@@ -182,7 +186,10 @@ class _TramitesListScreenState extends ConsumerState<TramitesListScreen> {
                 ),
                 child: Column(
                   children: [
-                    _profileRow('Entorno activo', 'Cloud Run · Producción'),
+                    _profileRow(
+                      'Entorno activo',
+                      AppConfig.useProd ? 'Cloud Run · Producción' : 'Desarrollo Local',
+                    ),
                     const Divider(height: 16),
                     _profileRow('Trámites sincronizados', '$syncedCount'),
                     const Divider(height: 16),
@@ -612,8 +619,10 @@ class _TramitesListScreenState extends ConsumerState<TramitesListScreen> {
               builder: (context, box, _) {
                 final todos = box.values.toList().cast<TramiteModel>();
                 todos.sort((a, b) {
-                  if (a.syncStatus == 'PENDING' && b.syncStatus == 'SYNCED') return -1;
-                  if (a.syncStatus == 'SYNCED' && b.syncStatus == 'PENDING') return 1;
+                  int priority(String status) =>
+                      status == 'ERROR' ? 0 : (status == 'PENDING' ? 1 : 2);
+                  final cmp = priority(a.syncStatus).compareTo(priority(b.syncStatus));
+                  if (cmp != 0) return cmp;
                   return (b.iniciadoEn ?? DateTime.now())
                       .compareTo(a.iniciadoEn ?? DateTime.now());
                 });
@@ -628,7 +637,9 @@ class _TramitesListScreenState extends ConsumerState<TramitesListScreen> {
 
                 final totalEnProceso = todos.where((t) => !isFinishedState(t)).length;
                 final totalHistorial = todos.where(isFinishedState).length;
-                final totalPending = todos.where((t) => t.syncStatus == 'PENDING').length;
+                final totalPending = todos
+                    .where((t) => t.syncStatus == 'PENDING' || t.syncStatus == 'ERROR')
+                    .length;
 
                 final query = _searchQuery.trim().toLowerCase();
                 List<TramiteModel> filterList(Iterable<TramiteModel> source) {
@@ -949,7 +960,8 @@ class _TramitesListScreenState extends ConsumerState<TramitesListScreen> {
         separatorBuilder: (_, __) => const SizedBox(height: 12),
         itemBuilder: (context, index) {
           final tramite = tramites[index];
-          final isPending = tramite.syncStatus == 'PENDING';
+          final isErrorSync = tramite.syncStatus == 'ERROR';
+          final isPending = tramite.syncStatus != 'SYNCED';
           final accent = StatusBadge.accentColorFor(
             tramite.estado,
             syncStatus: tramite.syncStatus,
@@ -1035,7 +1047,50 @@ class _TramitesListScreenState extends ConsumerState<TramitesListScreen> {
                           estado: tramite.estado,
                           syncStatus: tramite.syncStatus,
                         ),
-                        if (!isPending)
+                        if (isErrorSync)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: SmartFlowColors.bluePrimary,
+                                  backgroundColor: SmartFlowColors.blueSoft,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () => syncWorker.retryFailedTramite(tramite),
+                                icon: const Icon(Icons.refresh_rounded, size: 15),
+                                label: const Text(
+                                  'Reintentar',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: SmartFlowColors.danger,
+                                  backgroundColor: SmartFlowColors.dangerSoft,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () => syncWorker.discardFailedTramite(tramite),
+                                icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                                label: const Text(
+                                  'Descartar',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                          )
+                        else if (!isPending)
                           TextButton.icon(
                             style: TextButton.styleFrom(
                               foregroundColor: SmartFlowColors.bluePrimary,

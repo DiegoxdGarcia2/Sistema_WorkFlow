@@ -63,10 +63,8 @@ public class SyncQueueServiceTest {
     public void testConsumeQueueSuccessfully() {
         SyncRequestDTO request = new SyncRequestDTO("politica-1", "user-1", "client-1", "doc-1", "Juan", "off-1");
         
-        // Mock leftPop to return the request once, then null to terminate loop
-        when(listOperations.leftPop("sync:tramites:queue"))
-                .thenReturn(request)
-                .thenReturn(null);
+        when(listOperations.rightPopAndLeftPush("sync:tramites:queue", "sync:tramites:processing"))
+                .thenReturn(request);
 
         syncQueueConsumer.processQueue();
 
@@ -77,15 +75,15 @@ public class SyncQueueServiceTest {
                 "doc-1",
                 "Juan"
         );
+        verify(listOperations, times(1)).remove("sync:tramites:processing", 1L, request);
     }
 
     @Test
     public void testConsumeQueueHandlesExceptions() {
         SyncRequestDTO request = new SyncRequestDTO("politica-1", "user-1", "client-1", "doc-1", "Juan", "off-1");
         
-        when(listOperations.leftPop("sync:tramites:queue"))
-                .thenReturn(request)
-                .thenReturn(null);
+        when(listOperations.rightPopAndLeftPush("sync:tramites:queue", "sync:tramites:processing"))
+                .thenReturn(request);
 
         // Make tramiteService throw exception to verify that loop handles it and doesn't crash
         doThrow(new RuntimeException("Simulated error in DB persistence"))
@@ -100,5 +98,6 @@ public class SyncQueueServiceTest {
                 "doc-1",
                 "Juan"
         );
+        verify(listOperations, times(1)).remove("sync:tramites:processing", 1L, request);
     }
 }

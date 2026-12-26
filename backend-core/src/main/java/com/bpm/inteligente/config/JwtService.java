@@ -3,11 +3,15 @@ package com.bpm.inteligente.config;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.Map;
 import java.util.function.Function;
@@ -27,6 +31,19 @@ public class JwtService {
 
     @Value("${jwt.expiration:1800000}")
     private long jwtExpiration;
+
+    @Autowired(required = false)
+    private Environment springEnv;
+
+    @PostConstruct
+    public void validateProdSecret() {
+        if (springEnv != null && Arrays.asList(springEnv.getActiveProfiles()).contains("prod")) {
+            if (secretKey == null || secretKey.length() < 32
+                    || secretKey.startsWith("bpm_inteligente_super_secret_key")) {
+                throw new IllegalStateException("JWT_SECRET seguro (>= 32 chars) es obligatorio en perfil prod.");
+            }
+        }
+    }
 
     public String extractUsername(String token) {
         return extractClaim(token, Claims::getSubject);

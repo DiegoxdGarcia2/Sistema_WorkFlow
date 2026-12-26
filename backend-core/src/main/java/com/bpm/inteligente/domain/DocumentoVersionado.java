@@ -7,6 +7,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -19,6 +20,9 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 @Document(collection = "documentos_versionado")
+@CompoundIndex(name = "idx_doc_tenant_estado", def = "{'tenantId': 1, 'estado': 1}")
+@CompoundIndex(name = "idx_doc_tramite_estado", def = "{'tramiteId': 1, 'estado': 1}")
+@CompoundIndex(name = "idx_doc_sha256", def = "{'historial.sha256Hash': 1}")
 public class DocumentoVersionado {
 
     @Id
@@ -58,6 +62,10 @@ public class DocumentoVersionado {
 
     private Instant creadoEn;
     private Instant actualizadoEn;
+
+    private String activeSessionKey;
+    private String lastForcesaveS3Key;
+    private Instant lastForcesaveAt;
 
     @Data
     @Builder

@@ -40,6 +40,8 @@ public class DocumentoBorrador {
 
     private String nombre;
 
+    private String onlyOfficeDocId;
+
     public String getNombre() {
         if (nombre == null || nombre.trim().isEmpty()) {
             return "Borrador de Trámite";

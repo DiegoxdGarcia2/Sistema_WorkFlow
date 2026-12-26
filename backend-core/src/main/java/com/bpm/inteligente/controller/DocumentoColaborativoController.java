@@ -24,7 +24,6 @@ import java.util.Optional;
 @RestController
 @RequestMapping("/api/documentos-colaborativos")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 public class DocumentoColaborativoController {
 
         private final DocumentoColaborativoRepository repository;
@@ -55,7 +54,9 @@ public class DocumentoColaborativoController {
                 Optional<DocumentoColaborativo> docOpt = repository.findById(lookupId);
                 if (docOpt.isPresent()) {
                         DocumentoColaborativo doc = docOpt.get();
-                        // Verificar departamento
+                        if (doc.getTenantId() != null && !doc.getTenantId().equals(usuario.getTenantId())) {
+                                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+                        }
                         if (!deptoId.equals(doc.getDepartamentoId())
                                         && !usuario.getRol().name().equals("ADMINISTRADOR")) {
                                 log.warn("Usuario {} intentó acceder a documento de depto {} pero pertenece a {}",
@@ -70,26 +71,31 @@ public class DocumentoColaborativoController {
                                 .orElseThrow(() -> new ResourceNotFoundException("DocumentoVersionado", "id",
                                                 documentoId));
 
-                Tramite tramite = tramiteRepository.findById(docVer.getTramiteId())
-                                .orElseThrow(() -> new ResourceNotFoundException("Tramite", "id",
-                                                docVer.getTramiteId()));
-
-                // Obtener nombres de Política
-                String politicaNombre = "Sin Política";
-                if (tramite.getPoliticaId() != null) {
-                        politicaNombre = politicaRepository.findById(tramite.getPoliticaId())
-                                        .map(com.bpm.inteligente.domain.PoliticaNegocio::getNombre)
-                                        .orElse("Sin Política");
+                if (docVer.getTenantId() != null && !docVer.getTenantId().equals(usuario.getTenantId())) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
                 }
 
-                String clienteNombre = tramite.getClienteNombre() != null
-                                && !tramite.getClienteNombre().trim().isEmpty()
+                Tramite tramite = (docVer.getTramiteId() != null && !docVer.getTramiteId().isBlank())
+                                ? tramiteRepository.findById(docVer.getTramiteId()).orElse(null)
+                                : null;
+
+                // Obtener nombres de Política (null-safe para documentos generales del repositorio)
+                String politicaNombre = "Repositorio Corporativo";
+                if (tramite != null && tramite.getPoliticaId() != null) {
+                        politicaNombre = politicaRepository.findById(tramite.getPoliticaId())
+                                        .map(com.bpm.inteligente.domain.PoliticaNegocio::getNombre)
+                                        .orElse("Repositorio Corporativo");
+                }
+
+                String clienteNombre = (tramite != null && tramite.getClienteNombre() != null
+                                && !tramite.getClienteNombre().trim().isEmpty())
                                                 ? tramite.getClienteNombre()
-                                                : "Cliente Desconocido";
+                                                : "Documento General";
 
                 // Crear una nueva nota colaborativa inicial para este documento y departamento
                 DocumentoColaborativo doc = DocumentoColaborativo.builder()
                                 .id(lookupId)
+                                .tenantId(usuario.getTenantId())
                                 .politicaNombre(politicaNombre)
                                 .clienteNombre(clienteNombre)
                                 .departamentoId(deptoId)
@@ -127,6 +133,10 @@ public class DocumentoColaborativoController {
                 DocumentoColaborativo doc = repository.findById(id)
                                 .orElseThrow(() -> new ResourceNotFoundException("DocumentoColaborativo", "id", id));
 
+                if (doc.getTenantId() != null && !doc.getTenantId().equals(usuario.getTenantId())) {
+                        return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+                }
+
                 // Validación de departamento
                 String deptoId = usuario.getDepartamentoId() != null ? usuario.getDepartamentoId() : "general";
                 if (!deptoId.equals(doc.getDepartamentoId()) && !usuario.getRol().name().equals("ADMINISTRADOR")) {
@@ -143,14 +153,19 @@ public class DocumentoColaborativoController {
                 DocumentoColaborativo saved = repository.save(doc);
 
                 if (saved.getContenido() != null) {
-                        String safeTitle = (saved.getTitulo() != null ? saved.getTitulo() : "nota")
-                                        .replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
-                        String tenantRef = usuario.getTenantId() != null ? usuario.getTenantId() : "general";
-                        String noteKey = s3KeyBuilder.buildGeneralKey(tenantRef, "notas_colaborativas",
-                                        saved.getId() + "_" + safeTitle + ".md");
-                        s3StorageService.uploadFile(noteKey,
-                                        saved.getContenido().getBytes(StandardCharsets.UTF_8),
-                                        "text/markdown; charset=UTF-8");
+                        try {
+                                String safeTitle = (saved.getTitulo() != null ? saved.getTitulo() : "nota")
+                                                .replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
+                                String tenantRef = usuario.getTenantId() != null ? usuario.getTenantId() : "general";
+                                String noteKey = s3KeyBuilder.buildGeneralKey(tenantRef, "notas_colaborativas",
+                                                saved.getId() + "_" + safeTitle + ".md");
+                                s3StorageService.uploadFile(noteKey,
+                                                saved.getContenido().getBytes(StandardCharsets.UTF_8),
+                                                "text/markdown; charset=UTF-8");
+                        } catch (Exception e) {
+                                log.warn("No se pudo respaldar nota colaborativa '{}' en storage externo (ya guardada en MongoDB): {}",
+                                                saved.getId(), e.getMessage());
+                        }
                 }
 
                 return ResponseEntity.ok(saved);

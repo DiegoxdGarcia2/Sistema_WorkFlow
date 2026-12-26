@@ -30,10 +30,10 @@ void main() async {
   // Abrimos la caja (box) de Hive donde se almacenan los trámites localmente
   await Hive.openBox<TramiteModel>('tramites_box');
   final authBox = await Hive.openBox('auth_box');
-  
+  await hydrateSecureToken();
+
   if (kDebugMode) {
-    print('[Startup] Hive auth_box token: ${authBox.get('token')}');
-    print('[Startup] Hive auth_box clienteId: ${authBox.get('clienteId')}');
+    debugPrint('[Startup] Hive auth_box clienteId: ${authBox.get('clienteId')}');
   }
 
   runApp(const ProviderScope(child: BpmMobileApp()));
@@ -59,6 +59,22 @@ class _BpmMobileAppState extends ConsumerState<BpmMobileApp> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(sessionExpiredProvider, (previous, expired) {
+      if (expired) {
+        ref.read(sessionExpiredProvider.notifier).reset();
+        scaffoldMessengerKey.currentState?.showSnackBar(
+          const SnackBar(
+            content: Text('Tu sesión expiró. Inicia sesión nuevamente.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        navigatorKey.currentState?.pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          (route) => false,
+        );
+      }
+    });
+
     // Escuchar cambios en la autenticación para conectar/desconectar las notificaciones en tiempo real
     ref.listen<String?>(clientIdProvider, (previous, next) {
       if (next != null && next.isNotEmpty) {

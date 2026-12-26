@@ -65,13 +65,17 @@ final trackingProvider =
     FutureProvider.family<List<TrackingNode>, TramiteModel>((ref, tramite) async {
   final dio = ref.read(dioProvider);
 
-  if (tramite.syncStatus == 'PENDING') {
+  if (tramite.syncStatus != 'SYNCED') {
+    final isError = tramite.syncStatus == 'ERROR';
     return [
       TrackingNode(
-        title: 'Trámite Guardado Localmente (Offline)',
-        description:
-            'Almacenado en Hive en espera de red para enviarse a SmartFlow Cloud.',
-        estado: 'PENDIENTE',
+        title: isError
+            ? 'Error de Sincronización Offline'
+            : 'Trámite Guardado Localmente (Offline)',
+        description: isError
+            ? 'Fallaron los reintentos hacia SmartFlow Cloud. Puedes reintentar desde la lista de trámites.'
+            : 'Almacenado en Hive en espera de red para enviarse a SmartFlow Cloud.',
+        estado: isError ? 'ERROR' : 'PENDIENTE',
         asignadoEn: tramite.iniciadoEn ?? DateTime.now(),
         isTramiteFinalizado: false,
       ),
@@ -266,7 +270,7 @@ class TramiteTrackingScreen extends ConsumerWidget {
                 currentTramite.codigoSeguimiento!.isNotEmpty)
             ? currentTramite.codigoSeguimiento!
             : apiTramiteId;
-        final isSynced = currentTramite.syncStatus != 'PENDING';
+        final isSynced = currentTramite.syncStatus == 'SYNCED';
         final policyName = syncWorker.resolvePolicyDisplayName(currentTramite.politicaId);
 
         void openDocs() {

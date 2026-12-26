@@ -618,21 +618,30 @@ export class VoiceFillerModalComponent implements OnDestroy {
       ? `Campos extraídos. Aún faltan los siguientes campos obligatorios: ${faltantes.join(', ')}. Puedes presionar reintentar para dictarlos.`
       : 'Todos los campos del formulario han sido capturados. Puedes confirmar el llenado.';
 
-    try {
-      const audio = new Audio(`${environment.aiServiceUrl}/tts?text=${encodeURIComponent(msg)}`);
-      audio.play().catch(() => {
-        if ('speechSynthesis' in window) {
-          const u = new SpeechSynthesisUtterance(msg);
-          u.lang = 'es-ES';
-          window.speechSynthesis.speak(u);
-        }
-      });
-    } catch {
+    const fallbackNative = () => {
       if ('speechSynthesis' in window) {
         const u = new SpeechSynthesisUtterance(msg);
         u.lang = 'es-ES';
         window.speechSynthesis.speak(u);
       }
+    };
+
+    try {
+      this.http.get(`${environment.aiServiceUrl}/tts`, {
+        params: { text: msg },
+        responseType: 'blob'
+      }).subscribe({
+        next: (blob) => {
+          const objUrl = URL.createObjectURL(blob);
+          const audio = new Audio(objUrl);
+          audio.onended = () => URL.revokeObjectURL(objUrl);
+          audio.onerror = () => { URL.revokeObjectURL(objUrl); fallbackNative(); };
+          audio.play().catch(() => { URL.revokeObjectURL(objUrl); fallbackNative(); });
+        },
+        error: () => fallbackNative()
+      });
+    } catch {
+      fallbackNative();
     }
   }
 }
